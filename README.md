@@ -67,6 +67,7 @@ The LLM call is the easy part. The project is about everything around it:
 - **One contract, used twice.** A single Pydantic model is sent to the LLM as a strict JSON schema *and* validates the answer, so what we ask for and what we accept cannot drift apart. ([ADR 0001](docs/adr/0001-single-schema-for-prompt-and-validation.md))
 - **Normalisation and rejection.** Validators turn `" #48213 "` into `"48213"` and reject well-formed but unusable outputs: empty summaries, negative amounts, invented fields.
 - **Schema-valid is not the same as correct.** Business rules check the output against the triage policy (an `out_of_scope` message cannot be `urgent`; a damaged item is `high`, not `urgent`) and flag violations for review. On the v1 baseline they catch 69% of the model's priority errors at 100% precision, for no API cost. ([measured impact](docs/evals/business-rules-v1.md))
+- **The model cannot invent an order number.** A grounding check verifies every extracted order id and amount against the original message, so a fabricated value is flagged, not acted on. It catches 100% of injected fabrications and never flags a real entity. ([measured impact](docs/evals/grounding-v1.md))
 - **Failures are data.** A bad model answer becomes a `failed` outcome with the raw output, tokens and latency, never a crash in the middle of a batch. ([ADR 0004](docs/adr/0004-failures-as-outcomes.md))
 - **Provider-independent and testable.** The pipeline depends on a small `LLMClient` protocol; tests use a fake client to reproduce every failure offline. ([ADR 0002](docs/adr/0002-llm-client-protocol.md))
 - **Versioned prompts.** Prompts are immutable files (`v1.md`, `v2.md`...), so changes can be measured instead of guessed. ([ADR 0003](docs/adr/0003-versioned-prompt-files.md))
@@ -82,7 +83,8 @@ flowchart LR
     I --> OC["OpenAIClient"] --> API[("OpenAI API<br/>Structured Outputs")]
     I -. tests .-> FC["FakeLLMClient"]
     P --> V["Pydantic validation<br/>+ normalisation"]
-    V --> BR["Business-rule check<br/>(policy violations)"]
+    V --> G["Grounding check<br/>(no invented entities)"]
+    G --> BR["Business-rule check<br/>(policy violations)"]
     BR --> O["TriageOutcome<br/>success / failed"]
 ```
 
@@ -173,7 +175,8 @@ Unit tests check the code. Whether the *model* classifies messages correctly is 
 │   │   ├── __init__.py    # Prompt loading and injection-safe message building
 │   │   └── v1.md          # System prompt, version 1
 │   ├── llm.py             # LLMClient protocol and OpenAI implementation
-│   ├── pipeline.py        # TriagePipeline: prompt -> LLM -> validation -> rules -> outcome
+│   ├── pipeline.py        # TriagePipeline: prompt -> LLM -> validation -> grounding -> rules -> outcome
+│   ├── grounding.py       # Grounding: extracted order ids and amounts must be in the message
 │   ├── rules.py           # Business-rule engine: policy checks over a valid result
 │   ├── config.py          # Settings from environment / .env
 │   ├── cli.py             # `triage` command

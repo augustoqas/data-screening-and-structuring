@@ -3,25 +3,30 @@
 Current flow:
 
     message -> build prompt -> LLM (structured output) -> Pydantic validation
-            -> business-rule check -> outcome
+            -> grounding check -> business-rule check -> outcome
 
 The pipeline never raises for problems caused by the model or the provider. Those become
 an outcome with ``status=failed`` and a readable ``error``, because in production a bad
 answer to one message must not crash a batch of thousands. It *does* raise for caller
 mistakes (an empty message), which are bugs to fix rather than conditions to handle.
 
-After a result passes schema validation, the business rules in :mod:`triage.rules` check
-it is also coherent with the triage policy (for example, ``out_of_scope`` must be ``low``
-priority). Violations are recorded on the outcome's ``rule_violations`` but do not fail
-it: the data is still usable, it is just flagged for review.
+After a result passes schema validation, two checks run over it and record their findings
+on the outcome's ``rule_violations`` without failing it (the data is still usable, just
+flagged for review):
 
-Later phases add grounding, retries with error feedback and a human-review route.
+* :func:`triage.grounding.check_grounding` confirms every extracted order id and amount
+  appears in the original message, so the model cannot invent one;
+* :mod:`triage.rules` confirms the result is coherent with the triage policy (for example,
+  ``out_of_scope`` must be ``low`` priority).
+
+Later phases add retries with error feedback and a human-review route.
 """
 
 from __future__ import annotations
 
 from pydantic import ValidationError
 
+from triage.grounding import check_grounding
 from triage.llm import LLMClient, LLMError
 from triage.prompts import build_messages, load_prompt
 from triage.rules import check_business_rules
@@ -78,13 +83,17 @@ class TriagePipeline:
                 latency_ms=response.latency_ms,
             )
 
-        # The result is schema-valid. Business rules now check it is also coherent with
-        # the triage policy; any violations are recorded but do not fail the outcome.
+        # The result is schema-valid. Two further checks run on it, and their findings are
+        # recorded on the outcome without failing it:
+        #   - grounding: no extracted order id or amount was invented (checked against the
+        #     message, so it goes first: a fabricated value is the most serious problem);
+        #   - business rules: the result is coherent with the triage policy.
+        violations = check_grounding(text, result) + check_business_rules(result)
         return TriageOutcome(
             status=Status.SUCCESS,
             result=result,
             raw_output=response.content,
-            rule_violations=check_business_rules(result),
+            rule_violations=violations,
             model=response.model,
             prompt_version=self.prompt_version,
             input_tokens=response.input_tokens,

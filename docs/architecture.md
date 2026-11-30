@@ -18,6 +18,7 @@ flowchart LR
 
     P --> PR["prompts/<br/>v1.md + build_messages()"]
     P --> S["schemas.py<br/>TriageResult / TriageOutcome"]
+    P --> G["grounding.py<br/>entity grounding"]
     P --> R["rules.py<br/>business-rule engine"]
     P --> I{{"llm.py<br/>LLMClient protocol"}}
 
@@ -31,12 +32,13 @@ flowchart LR
 | [`schemas.py`](../src/triage/schemas.py) | The data contract: enums, `TriageResult` with validators, `TriageOutcome`, and conversion to an OpenAI strict JSON schema | Pydantic |
 | [`prompts/`](../src/triage/prompts/__init__.py) | Versioned system prompts and injection-safe construction of the chat messages | Nothing |
 | [`llm.py`](../src/triage/llm.py) | `LLMClient` protocol, `LLMResponse`, `LLMError`, and the OpenAI implementation | OpenAI SDK (the only module that imports it) |
+| [`grounding.py`](../src/triage/grounding.py) | Checks each extracted order id and amount appears in the message, returning `Violation`s | schemas |
 | [`rules.py`](../src/triage/rules.py) | Business-rule engine: policy checks over a validated result, returning `Violation`s | schemas |
-| [`pipeline.py`](../src/triage/pipeline.py) | Orchestration: guard input, build prompt, call the client, validate, check rules, return an outcome | schemas, prompts, rules, the `LLMClient` protocol |
+| [`pipeline.py`](../src/triage/pipeline.py) | Orchestration: guard input, build prompt, call the client, validate, ground, check rules, return an outcome | schemas, prompts, grounding, rules, the `LLMClient` protocol |
 | [`config.py`](../src/triage/config.py) | Settings from environment variables and `.env`, validated at startup | pydantic-settings |
 | [`cli.py`](../src/triage/cli.py) | Command-line entry point; the only place that wires settings, client and pipeline together | everything above |
 
-Dependencies point one way: `cli` knows about everything, `pipeline` knows the protocol but not OpenAI, `rules` knows only `schemas`, and `schemas` and `prompts` know about nothing else in the project.
+Dependencies point one way: `cli` knows about everything, `pipeline` knows the protocol but not OpenAI, `grounding` and `rules` know only `schemas`, and `schemas` and `prompts` know about nothing else in the project.
 
 ## Request flow
 
@@ -60,6 +62,7 @@ sequenceDiagram
     P->>V: model_validate_json(content)
     alt valid
         V-->>P: TriageResult (normalised)
+        P->>P: check_grounding(message, result)
         P->>P: check_business_rules(result)
         P-->>CLI: TriageOutcome(status=success, rule_violations)
     else invalid
@@ -94,6 +97,12 @@ Strict mode accepts only part of JSON Schema, so `to_openai_json_schema()` close
 Runtime problems caused by the model or provider never raise: in a batch of thousands of messages, one bad answer must not stop the rest. Failed outcomes still record tokens and latency, because a failed call still costs money and time. See [ADR 0004](adr/0004-failures-as-outcomes.md).
 
 The validation error format (`priority: Input should be 'low', 'medium', 'high' or 'urgent'`) is deliberately short: in phase 3 it is sent back to the model on retry, telling it exactly what to fix.
+
+## Grounding
+
+The extracted `order_ids` and `amounts_brl` are the fields a downstream system acts on literally, so an invented value there is the worst failure the pipeline can produce, and schema validation cannot catch it (`"99999"` is a valid order id). [`grounding.py`](../src/triage/grounding.py) checks every extracted order id and amount against the original message, allowing for the schema's normalisation and Brazilian money formatting (`"R$ 1.299,90"` is the amount `1299.9`). `products` are not grounded, because the taxonomy asks for a paraphrased short name that need not appear verbatim.
+
+An ungrounded value becomes an `error` violation on `rule_violations`; it is flagged, not silently removed, so a fabrication is visible evidence. On the v1 baseline the model invents nothing (0% ungrounded over 123 extracted entities), and an adversarial test that injects a fake id and amount into every output confirms the check catches 100% of them. See the [measured impact](evals/grounding-v1.md).
 
 ## Business-rule validation
 
