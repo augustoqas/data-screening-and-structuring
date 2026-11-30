@@ -1,0 +1,19 @@
+{
+  "name": "retry-v1",
+  "variants": [
+    {
+      "name": "mini-noretry",
+      "model": "gpt-5.4-mini",
+      "prompt_version": "v1",
+      "max_attempts": 1
+    },
+    {
+      "name": "mini-retry",
+      "model": "gpt-5.4-mini",
+      "prompt_version": "v1",
+      "max_attempts": 2
+    }
+  ],
+  "repetitions": 3,
+  "concurrency": 5
+}

@@ -24,6 +24,7 @@ from triage.eval.config import EvalConfig, Variant
 from triage.eval.dataset import DEFAULT_GOLDEN_SET, GoldenCase, load_golden_set
 from triage.llm import LLMClient, OpenAIClient
 from triage.pipeline import TriagePipeline
+from triage.schemas import Attempt
 
 ClientFactory = Callable[[Variant], LLMClient]
 
@@ -42,6 +43,10 @@ class CaseResult(BaseModel):
     tags: list[str]
     model: str
     prompt_version: str
+    attempts: int = 1  # model calls made (more than one means a retry happened)
+    # The full per-call history, stored only when a retry happened (otherwise it is just
+    # the single final attempt). Lets an analysis compare the first answer to the chosen one.
+    attempt_history: list[Attempt] = []
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: float = 0.0
@@ -100,7 +105,11 @@ def run_eval(
     # One pipeline per variant, reused across cases and repetitions. OpenAIClient is
     # thread-safe, so a single client per variant is shared by the worker threads.
     pipelines = {
-        variant.name: TriagePipeline(factory(variant), prompt_version=variant.prompt_version)
+        variant.name: TriagePipeline(
+            factory(variant),
+            prompt_version=variant.prompt_version,
+            max_attempts=variant.max_attempts,
+        )
         for variant in config.variants
     }
 
@@ -159,6 +168,8 @@ def _run_one(
         result=outcome.result.model_dump(mode="json") if outcome.result else None,
         raw_output=outcome.raw_output,
         model=outcome.model,
+        attempts=len(outcome.attempts),
+        attempt_history=outcome.attempts if len(outcome.attempts) > 1 else [],
         input_tokens=outcome.input_tokens,
         output_tokens=outcome.output_tokens,
         latency_ms=outcome.latency_ms,

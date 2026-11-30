@@ -38,7 +38,11 @@ def fake_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         built["kwargs"] = kwargs
         return FakeLLMClient(*built["script"], model=model)
 
-    settings = Settings(_env_file=None, openai_api_key=SecretStr("sk-test"), model="gpt-default")  # type: ignore[call-arg]
+    # max_attempts=1 keeps these wiring tests to a single scripted call; retry wiring has
+    # its own test below.
+    settings = Settings(  # type: ignore[call-arg]
+        _env_file=None, openai_api_key=SecretStr("sk-test"), model="gpt-default", max_attempts=1
+    )
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     monkeypatch.setattr(cli, "OpenAIClient", make_client)
     monkeypatch.setattr("sys.stdin", FakeTTY())
@@ -112,6 +116,20 @@ def test_overrides_are_applied(fake_env: dict[str, Any], capsys) -> None:
 def test_default_model_comes_from_settings(fake_env: dict[str, Any], capsys) -> None:
     run(["oi"], capsys)
     assert fake_env["model"] == "gpt-default"
+
+
+def test_max_attempts_override_enables_retry(fake_env: dict[str, Any], capsys) -> None:
+    # First answer invents an order id (ungrounded); the retry returns a clean one.
+    fake_env["script"] = [
+        valid_payload(order_ids=["99999"], amounts_brl=[], products=[]),
+        valid_payload(order_ids=["10233"], amounts_brl=[], products=[]),
+    ]
+    code, out, _ = run(["pedido 10233 atrasou", "--max-attempts", "2"], capsys)
+    outcome = json.loads(out)
+    assert code == 0
+    assert len(outcome["attempts"]) == 2
+    assert outcome["result"]["order_ids"] == ["10233"]
+    assert outcome["rule_violations"] == []
 
 
 def test_missing_file_exits_2(fake_env: dict[str, Any], capsys, tmp_path: Path) -> None:

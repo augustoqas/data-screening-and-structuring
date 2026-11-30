@@ -250,6 +250,32 @@ class Status(StrEnum):
     FAILED = "failed"
 
 
+class Attempt(BaseModel):
+    """One model call inside a single :meth:`~triage.pipeline.TriagePipeline.run`.
+
+    The pipeline may call the model more than once: when an answer fails to parse or breaks
+    a rule, the errors are fed back and the model is asked to correct them. Each call,
+    including the ones that were superseded, is kept here so the retry history is auditable
+    and its cost is visible.
+
+    Attributes:
+        status: ``success`` if this call's output parsed, ``failed`` if it did not.
+        error: The parse or validation error, when ``status`` is ``failed``.
+        rule_violations: Grounding and business-rule violations found on this call's
+            output, when it parsed. The errors fed back to the next attempt.
+        raw_output: The exact text the model returned.
+        input_tokens, output_tokens, latency_ms: This call's own cost and latency.
+    """
+
+    status: Status
+    error: str | None = None
+    rule_violations: list[Violation] = Field(default_factory=list)
+    raw_output: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: float = 0.0
+
+
 class TriageOutcome(BaseModel):
     """Everything a caller needs to know about one pipeline run.
 
@@ -263,6 +289,12 @@ class TriageOutcome(BaseModel):
     outcome, because those checks need a validated result to run on. A non-empty list means
     the output is schema-valid but untrustworthy: a candidate for human review, never a
     crash.
+
+    ``attempts`` records every model call the pipeline made for this message (see
+    :class:`Attempt`). With retries enabled there may be more than one; the fields above
+    describe the attempt that was chosen as the result, while ``input_tokens``,
+    ``output_tokens`` and ``latency_ms`` are summed across *all* attempts, so cost and
+    latency always reflect what the message really took.
     """
 
     status: Status
@@ -270,6 +302,7 @@ class TriageOutcome(BaseModel):
     error: str | None = None
     raw_output: str | None = None
     rule_violations: list[Violation] = Field(default_factory=list)
+    attempts: list[Attempt] = Field(default_factory=list)
     model: str
     prompt_version: str
     input_tokens: int = 0

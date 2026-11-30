@@ -30,6 +30,9 @@ class Variant(BaseModel):
     prompt_version: str = "v1"
     temperature: float | None = Field(default=None, ge=0, le=2)
     reasoning_effort: ReasoningEffort | None = None
+    max_attempts: int = Field(
+        default=1, ge=1, description="Model calls per message; >1 retries on a bad answer"
+    )
 
 
 class EvalConfig(BaseModel):
