@@ -257,10 +257,12 @@ class TriageOutcome(BaseModel):
     why and ``raw_output`` keeps whatever the model returned, for debugging and review.
     Tokens and latency are recorded either way: a failed call still costs money.
 
-    ``rule_violations`` lists the business rules the result broke (see :mod:`triage.rules`).
-    It is only populated for a ``success`` outcome, because the rules need a validated
-    result to run on. A non-empty list means the output is schema-valid but
-    policy-inconsistent: a candidate for human review, never a crash.
+    ``rule_violations`` lists everything that is wrong with an otherwise valid result:
+    grounding failures (an invented order id or amount, see :mod:`triage.grounding`) and
+    broken business rules (see :mod:`triage.rules`). It is only populated for a ``success``
+    outcome, because those checks need a validated result to run on. A non-empty list means
+    the output is schema-valid but untrustworthy: a candidate for human review, never a
+    crash.
     """
 
     status: Status

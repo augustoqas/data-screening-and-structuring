@@ -25,7 +25,9 @@ def test_success_returns_normalised_result(payload: dict[str, Any]) -> None:
 
 
 def test_policy_consistent_output_has_no_violations(payload: dict[str, Any]) -> None:
-    outcome = TriagePipeline(FakeLLMClient(payload)).run("pedido quebrado")
+    # The message carries the entities the payload extracts, so grounding stays quiet too.
+    message = "fone do pedido #48213 chegou quebrado, paguei R$ 199,90"
+    outcome = TriagePipeline(FakeLLMClient(payload)).run(message)
     assert outcome.status is Status.SUCCESS
     assert outcome.rule_violations == []
 
@@ -38,6 +40,16 @@ def test_policy_inconsistent_output_is_flagged_not_failed() -> None:
     assert outcome.status is Status.SUCCESS  # the data is usable; it is just flagged
     rules = {v.rule for v in outcome.rule_violations}
     assert {"out_of_scope_priority", "out_of_scope_action"} <= rules
+
+
+def test_invented_entity_is_flagged_against_the_message() -> None:
+    # The model returns an order id and an amount that are not in the message.
+    bad = valid_payload(order_ids=["99999"], amounts_brl=[500.0], products=[])
+    outcome = TriagePipeline(FakeLLMClient(bad)).run("meu pedido 10233 nao chegou")
+
+    assert outcome.status is Status.SUCCESS  # usable but flagged, not a crash
+    rules = {v.rule for v in outcome.rule_violations}
+    assert {"ungrounded_order_id", "ungrounded_amount"} <= rules
 
 
 def test_message_is_wrapped_and_schema_sent() -> None:
