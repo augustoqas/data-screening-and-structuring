@@ -44,6 +44,22 @@ Two problems were mentioned; the pipeline picked the one losing money right now 
 
 What every value means is defined in the [taxonomy](docs/taxonomy.md).
 
+## How reliable is it?
+
+The eval harness runs a labelled [golden set](evals/golden_set.jsonl) of 34 cases (3 repetitions each) through the pipeline and scores the output. Prompt `v1`, measured 2026-11-30 ([full analysis](docs/evals/baseline-v1.md)):
+
+| Metric | `gpt-5.4-mini` | `gpt-5.4-nano` |
+|---|---|---|
+| Exact match (all fields correct) | **74%** | 62% |
+| Structural validity | 100% | 100% |
+| Accuracy: category / action / priority | 97% / 97% / 87% | 94% / 93% / 84% |
+| Hallucinated entities | 0% | 0% |
+| Consistency across repetitions | 82% | 71% |
+| Latency p95 | 2349ms | 1884ms |
+| Cost per correct answer | $0.00157 | $0.00050 |
+
+Both models produce valid JSON every time and never invent an order number or amount. The remaining gap is semantic: priority is the weakest field (87%), and its errors cluster on genuine judgement calls, which is what the business rules in phase 3 target. `nano` is far cheaper but regresses across the board, so `mini` is the default. The harness is what turns these claims into numbers instead of impressions.
+
 ## Design highlights
 
 The LLM call is the easy part. The project is about everything around it:
@@ -157,23 +173,38 @@ Unit tests check the code. Whether the *model* classifies messages correctly is 
 │   ├── llm.py             # LLMClient protocol and OpenAI implementation
 │   ├── pipeline.py        # TriagePipeline: prompt -> LLM -> validation -> outcome
 │   ├── config.py          # Settings from environment / .env
-│   └── cli.py             # `triage` command
+│   ├── cli.py             # `triage` command
+│   └── eval/              # Eval harness: dataset, runner, metrics, report
+├── evals/
+│   ├── golden_set.jsonl   # 34 labelled test cases
+│   ├── configs/           # Comparison configs (which variants to run)
+│   └── prices.json        # Token prices for cost metrics
 ├── tests/                 # pytest suite (fake LLM client, no network)
 ├── docs/
 │   ├── architecture.md    # Components, flow, error handling, security, testing
 │   ├── taxonomy.md        # Meaning of every category, priority and field
+│   ├── evals/             # Measured baselines and analysis
 │   └── adr/               # Architecture decision records
 ├── .github/workflows/     # CI
 ├── .env.example           # Configuration template
 └── pyproject.toml
 ```
 
+## Evaluating
+
+```bash
+triage-eval evals/configs/mini-vs-nano.json   # run the golden set, save results, print a report
+triage-report runs/<saved-run>.json           # re-render a report from a saved run (no API calls)
+```
+
+`triage-eval` runs every golden case against each variant, scores the output (accuracy, hallucination, latency, cost) and highlights where one variant regresses against another. See the [v1 baseline](docs/evals/baseline-v1.md).
+
 ## Roadmap
 
 Each phase ends in a usable, documented state. Work is tracked in [issues and milestones](https://github.com/augustoqas/data-screening-and-structuring/milestones).
 
 - [x] **Phase 1 - Core:** data schema, OpenAI client, versioned prompts, pipeline, CLI, CI, architecture docs
-- [ ] **Phase 2 - Eval harness:** golden set, runner comparing configurations, metrics (accuracy, p95 latency, cost per correct answer), comparative report, documented v1 baseline
+- [x] **Phase 2 - Eval harness:** golden set, runner comparing configurations, metrics (accuracy, p95 latency, cost per correct answer), comparative report, documented v1 baseline
 - [ ] **Phase 3 - Resilience:** business-rule validation, grounding check, retry with error feedback, human review queue, each change measured against the baseline
 - [ ] **Phase 4 - Product:** FastAPI service, SQLite persistence, review UI, Docker
 
