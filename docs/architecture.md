@@ -18,6 +18,7 @@ flowchart LR
 
     P --> PR["prompts/<br/>v1.md + build_messages()"]
     P --> S["schemas.py<br/>TriageResult / TriageOutcome"]
+    P --> R["rules.py<br/>business-rule engine"]
     P --> I{{"llm.py<br/>LLMClient protocol"}}
 
     I -. implemented by .-> OC["OpenAIClient"]
@@ -30,11 +31,12 @@ flowchart LR
 | [`schemas.py`](../src/triage/schemas.py) | The data contract: enums, `TriageResult` with validators, `TriageOutcome`, and conversion to an OpenAI strict JSON schema | Pydantic |
 | [`prompts/`](../src/triage/prompts/__init__.py) | Versioned system prompts and injection-safe construction of the chat messages | Nothing |
 | [`llm.py`](../src/triage/llm.py) | `LLMClient` protocol, `LLMResponse`, `LLMError`, and the OpenAI implementation | OpenAI SDK (the only module that imports it) |
-| [`pipeline.py`](../src/triage/pipeline.py) | Orchestration: guard input, build prompt, call the client, validate, return an outcome | schemas, prompts, the `LLMClient` protocol |
+| [`rules.py`](../src/triage/rules.py) | Business-rule engine: policy checks over a validated result, returning `Violation`s | schemas |
+| [`pipeline.py`](../src/triage/pipeline.py) | Orchestration: guard input, build prompt, call the client, validate, check rules, return an outcome | schemas, prompts, rules, the `LLMClient` protocol |
 | [`config.py`](../src/triage/config.py) | Settings from environment variables and `.env`, validated at startup | pydantic-settings |
 | [`cli.py`](../src/triage/cli.py) | Command-line entry point; the only place that wires settings, client and pipeline together | everything above |
 
-Dependencies point one way: `cli` knows about everything, `pipeline` knows the protocol but not OpenAI, and `schemas` and `prompts` know about nothing else in the project.
+Dependencies point one way: `cli` knows about everything, `pipeline` knows the protocol but not OpenAI, `rules` knows only `schemas`, and `schemas` and `prompts` know about nothing else in the project.
 
 ## Request flow
 
@@ -58,7 +60,8 @@ sequenceDiagram
     P->>V: model_validate_json(content)
     alt valid
         V-->>P: TriageResult (normalised)
-        P-->>CLI: TriageOutcome(status=success)
+        P->>P: check_business_rules(result)
+        P-->>CLI: TriageOutcome(status=success, rule_violations)
     else invalid
         V-->>P: ValidationError
         P-->>CLI: TriageOutcome(status=failed, error, raw_output)
@@ -91,6 +94,14 @@ Strict mode accepts only part of JSON Schema, so `to_openai_json_schema()` close
 Runtime problems caused by the model or provider never raise: in a batch of thousands of messages, one bad answer must not stop the rest. Failed outcomes still record tokens and latency, because a failed call still costs money and time. See [ADR 0004](adr/0004-failures-as-outcomes.md).
 
 The validation error format (`priority: Input should be 'low', 'medium', 'high' or 'urgent'`) is deliberately short: in phase 3 it is sent back to the model on retry, telling it exactly what to fix.
+
+## Business-rule validation
+
+Schema validation proves the output has the right shape; it cannot prove the output is coherent with the triage policy. `out_of_scope` with priority `urgent`, or a damaged item rated `urgent` instead of `high`, is valid JSON and a wrong record. [`rules.py`](../src/triage/rules.py) adds a second layer: a set of small rules, each citing a line of the [taxonomy](taxonomy.md), that read a validated `TriageResult` and return a list of `Violation`s.
+
+A violation does not fail the outcome. The data is schema-valid and usable, so the pipeline keeps `status=success` and records the violations in `rule_violations` for a human to confirm. Severities separate the two cases: an `error` contradicts the taxonomy and is wrong as it stands (`out_of_scope` is defined as `low`), while a `warning` is likely miscalibrated but has rare legitimate exceptions (a legal threat can make anything `urgent`).
+
+Every rule was checked to fire on no correct label and no correct model output: on the v1 baseline the engine flags only genuinely wrong outputs (100% precision) and catches 69% of the model's priority errors for no API cost. The [measured impact](evals/business-rules-v1.md) is documented, and later phase-3 steps act on the violations: retry with error feedback, then the human-review queue.
 
 ## Security
 
