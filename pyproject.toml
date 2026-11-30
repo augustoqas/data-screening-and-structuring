@@ -18,6 +18,7 @@ dev = [
 
 [project.scripts]
 triage = "triage.cli:main"
+triage-eval = "triage.eval.cli:main"
 
 [build-system]
 requires = ["hatchling"]
