@@ -1,16 +1,21 @@
 """The triage pipeline: customer message in, validated :class:`TriageOutcome` out.
 
-Current flow (phase 1):
+Current flow:
 
-    message -> build prompt -> LLM (structured output) -> Pydantic validation -> outcome
+    message -> build prompt -> LLM (structured output) -> Pydantic validation
+            -> business-rule check -> outcome
 
 The pipeline never raises for problems caused by the model or the provider. Those become
 an outcome with ``status=failed`` and a readable ``error``, because in production a bad
 answer to one message must not crash a batch of thousands. It *does* raise for caller
 mistakes (an empty message), which are bugs to fix rather than conditions to handle.
 
-Later phases add business-rule checks, grounding, retries with error feedback and a
-human-review route between validation and the outcome.
+After a result passes schema validation, the business rules in :mod:`triage.rules` check
+it is also coherent with the triage policy (for example, ``out_of_scope`` must be ``low``
+priority). Violations are recorded on the outcome's ``rule_violations`` but do not fail
+it: the data is still usable, it is just flagged for review.
+
+Later phases add grounding, retries with error feedback and a human-review route.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from pydantic import ValidationError
 
 from triage.llm import LLMClient, LLMError
 from triage.prompts import build_messages, load_prompt
+from triage.rules import check_business_rules
 from triage.schemas import Status, TriageOutcome, TriageResult, to_openai_json_schema
 
 MAX_MESSAGE_CHARS = 5_000
@@ -72,10 +78,13 @@ class TriagePipeline:
                 latency_ms=response.latency_ms,
             )
 
+        # The result is schema-valid. Business rules now check it is also coherent with
+        # the triage policy; any violations are recorded but do not fail the outcome.
         return TriageOutcome(
             status=Status.SUCCESS,
             result=result,
             raw_output=response.content,
+            rule_violations=check_business_rules(result),
             model=response.model,
             prompt_version=self.prompt_version,
             input_tokens=response.input_tokens,

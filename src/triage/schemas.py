@@ -201,6 +201,44 @@ class TriageResult(BaseModel):
 
 
 # --------------------------------------------------------------------------------------
+# Business-rule violations
+# --------------------------------------------------------------------------------------
+#
+# These live here, with the other data contracts, so they can be carried on a
+# TriageOutcome without the outcome importing the rule *logic* (which lives in
+# triage.rules and depends on these types).
+
+
+class Severity(StrEnum):
+    """How much a business-rule violation should be trusted.
+
+    ``error`` means the record contradicts the taxonomy and is wrong as it stands.
+    ``warning`` means it is likely miscalibrated and worth a human's glance, but a
+    legitimate exception can exist.
+    """
+
+    ERROR = "error"
+    WARNING = "warning"
+
+
+class Violation(BaseModel):
+    """One broken business rule (see :mod:`triage.rules`).
+
+    Attributes:
+        rule: Stable identifier of the rule (e.g. ``"out_of_scope_priority"``), safe to
+            count and group on across runs.
+        severity: :class:`Severity` of the breach.
+        message: One short, specific sentence naming the inconsistency. It is shown to
+            reviewers and fed back to the model on retry, so it must say exactly what is
+            wrong.
+    """
+
+    rule: str
+    severity: Severity
+    message: str
+
+
+# --------------------------------------------------------------------------------------
 # Pipeline outcome
 # --------------------------------------------------------------------------------------
 
@@ -218,12 +256,18 @@ class TriageOutcome(BaseModel):
     ``result`` is set only when ``status`` is ``success``. On failure, ``error`` explains
     why and ``raw_output`` keeps whatever the model returned, for debugging and review.
     Tokens and latency are recorded either way: a failed call still costs money.
+
+    ``rule_violations`` lists the business rules the result broke (see :mod:`triage.rules`).
+    It is only populated for a ``success`` outcome, because the rules need a validated
+    result to run on. A non-empty list means the output is schema-valid but
+    policy-inconsistent: a candidate for human review, never a crash.
     """
 
     status: Status
     result: TriageResult | None = None
     error: str | None = None
     raw_output: str | None = None
+    rule_violations: list[Violation] = Field(default_factory=list)
     model: str
     prompt_version: str
     input_tokens: int = 0
