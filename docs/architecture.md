@@ -34,7 +34,7 @@ flowchart LR
 | [`llm.py`](../src/triage/llm.py) | `LLMClient` protocol, `LLMResponse`, `LLMError`, and the OpenAI implementation | OpenAI SDK (the only module that imports it) |
 | [`grounding.py`](../src/triage/grounding.py) | Checks each extracted order id and amount appears in the message, returning `Violation`s | schemas |
 | [`rules.py`](../src/triage/rules.py) | Business-rule engine: policy checks over a validated result, returning `Violation`s | schemas |
-| [`pipeline.py`](../src/triage/pipeline.py) | Orchestration: guard input, build prompt, call the client, validate, ground, check rules, return an outcome | schemas, prompts, grounding, rules, the `LLMClient` protocol |
+| [`pipeline.py`](../src/triage/pipeline.py) | Orchestration: guard input, build prompt, call the client, validate, ground, check rules, retry on failure, return an outcome | schemas, prompts, grounding, rules, the `LLMClient` protocol |
 | [`config.py`](../src/triage/config.py) | Settings from environment variables and `.env`, validated at startup | pydantic-settings |
 | [`cli.py`](../src/triage/cli.py) | Command-line entry point; the only place that wires settings, client and pipeline together | everything above |
 
@@ -59,18 +59,23 @@ sequenceDiagram
     C->>API: chat.completions.create(response_format=json_schema, strict)
     API-->>C: JSON text + token usage
     C-->>P: LLMResponse(content, model, tokens, latency)
-    P->>V: model_validate_json(content)
-    alt valid
-        V-->>P: TriageResult (normalised)
-        P->>P: check_grounding(message, result)
-        P->>P: check_business_rules(result)
-        P-->>CLI: TriageOutcome(status=success, rule_violations)
-    else invalid
-        V-->>P: ValidationError
-        P-->>CLI: TriageOutcome(status=failed, error, raw_output)
+    loop up to max_attempts
+        P->>C: complete(messages, strict JSON schema)
+        C->>API: chat.completions.create(response_format=json_schema, strict)
+        API-->>C: JSON text + token usage
+        C-->>P: LLMResponse(content, model, tokens, latency)
+        P->>V: model_validate_json(content)
+        alt parsed and no violations
+            V-->>P: clean TriageResult
+            Note over P: stop: this answer is accepted
+        else parse error or grounding/rule violation
+            Note over P: feed the errors back and ask again (if attempts remain)
+        end
     end
-    CLI-->>U: outcome as JSON + exit code
+    CLI-->>U: outcome (best attempt, summed cost) as JSON + exit code
 ```
+
+The loop runs once when `max_attempts` is 1 (retry disabled). A provider error (`LLMError`) breaks out immediately: there is no answer to correct, and the SDK already retried transient failures. The best attempt seen is returned, and every attempt is kept on the outcome.
 
 ## The data contract
 
@@ -111,6 +116,12 @@ Schema validation proves the output has the right shape; it cannot prove the out
 A violation does not fail the outcome. The data is schema-valid and usable, so the pipeline keeps `status=success` and records the violations in `rule_violations` for a human to confirm. Severities separate the two cases: an `error` contradicts the taxonomy and is wrong as it stands (`out_of_scope` is defined as `low`), while a `warning` is likely miscalibrated but has rare legitimate exceptions (a legal threat can make anything `urgent`).
 
 Every rule was checked to fire on no correct label and no correct model output: on the v1 baseline the engine flags only genuinely wrong outputs (100% precision) and catches 69% of the model's priority errors for no API cost. The [measured impact](evals/business-rules-v1.md) is documented, and later phase-3 steps act on the violations: retry with error feedback, then the human-review queue.
+
+## Retry with error feedback
+
+The grounding and business-rule checks produce short, specific error messages for a reason: they are written to be read by the model, not only by a human. When an answer fails to parse or breaks one of those checks, and attempts remain, the pipeline appends the model's own answer and a follow-up message listing exactly what was wrong, then calls the model again. `max_attempts` (from `TRIAGE_MAX_ATTEMPTS`, default 2) bounds the loop; a clean answer or a provider error stops it early.
+
+The pipeline keeps the best attempt (a parsed answer beats an unparsed one; among parsed, fewer violations wins) and records every attempt on the outcome, with cost and latency summed across them, so a retry is never hidden. Because retry only ever acts on an already-flagged answer, it cannot make a clean answer worse: on the v1 golden set it fixed 54% of the answers it touched and broke none, for about 14% more cost per request and no real change in cost per correct answer. See the [measured impact](evals/retry-v1.md).
 
 ## Security
 

@@ -48,6 +48,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-f", "--file", help="read the message from a UTF-8 text file")
     parser.add_argument("--model", help="override TRIAGE_MODEL")
     parser.add_argument("--prompt-version", help="override TRIAGE_PROMPT_VERSION")
+    parser.add_argument(
+        "--max-attempts",
+        type=int,
+        help="override TRIAGE_MAX_ATTEMPTS (1 disables retry on a bad answer)",
+    )
     args = parser.parse_args(argv)
 
     # Everything up to running the pipeline is setup: any failure here is a usage or
@@ -64,7 +69,9 @@ def main(argv: list[str] | None = None) -> int:
             reasoning_effort=settings.reasoning_effort,
         )
         pipeline = TriagePipeline(
-            client, prompt_version=args.prompt_version or settings.prompt_version
+            client,
+            prompt_version=args.prompt_version or settings.prompt_version,
+            max_attempts=args.max_attempts or settings.max_attempts,
         )
         message = _read_message(args)
         outcome = pipeline.run(message)

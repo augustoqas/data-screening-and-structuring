@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     )
     model: str = "gpt-5.4-mini"
     prompt_version: str = "v1"
+    # One retry by default: if the first answer breaks a rule or fails to parse, the model
+    # is told what was wrong and asked again. 1 disables retries.
+    max_attempts: int = Field(default=2, ge=1)
     request_timeout_s: float = Field(default=30.0, gt=0)
     # Reasoning models reject a custom temperature, so it is only sent when set.
     temperature: float | None = Field(default=None, ge=0, le=2)
