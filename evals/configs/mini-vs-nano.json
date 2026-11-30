@@ -1,0 +1,17 @@
+{
+  "name": "mini-vs-nano-v1",
+  "variants": [
+    {
+      "name": "mini-v1",
+      "model": "gpt-5.4-mini",
+      "prompt_version": "v1"
+    },
+    {
+      "name": "nano-v1",
+      "model": "gpt-5.4-nano",
+      "prompt_version": "v1"
+    }
+  ],
+  "repetitions": 3,
+  "concurrency": 5
+}
