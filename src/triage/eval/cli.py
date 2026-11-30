@@ -23,6 +23,8 @@ from pydantic import ValidationError
 from triage.config import get_settings
 from triage.eval.config import load_eval_config
 from triage.eval.dataset import load_golden_set
+from triage.eval.prices import load_price_table
+from triage.eval.report import render_markdown, render_terminal
 from triage.eval.runner import run_eval, save_run
 
 
@@ -69,24 +71,28 @@ def main(argv: list[str] | None = None) -> int:
     print(file=sys.stderr)  # end the progress line
 
     path = save_run(run, Path(args.output_dir))
-    _print_summary(run)
-    print(f"\nSaved {len(run.results)} results to {path}")
+    print(f"Saved {len(run.results)} results to {path}\n")
+
+    # Report straight away. A missing price should not lose the run just saved.
+    prices = load_price_table()
+    try:
+        print(render_terminal(run, prices))
+    except KeyError as exc:
+        print(f"\nCould not render the report: {exc}", file=sys.stderr)
+        print(
+            "Add the model to evals/prices.json and run: triage-report " + str(path),
+            file=sys.stderr,
+        )
+        return 0
+
+    markdown_path = path.with_suffix(".md")
+    markdown_path.write_text(render_markdown(run, prices), encoding="utf-8")
+    print(f"\nMarkdown report written to {markdown_path}")
     return 0
 
 
 def _progress(done: int, total: int) -> None:
     print(f"\r  {done}/{total} calls", end="", file=sys.stderr, flush=True)
-
-
-def _print_summary(run) -> None:  # noqa: ANN001 - EvalRun, kept loose to avoid import cycle in typing
-    """Print a per-variant count of outcomes. Accuracy metrics come in a later task."""
-    print("\nOutcome counts per variant:")
-    for variant in run.config.variants:
-        rows = [r for r in run.results if r.variant == variant.name]
-        succeeded = sum(1 for r in rows if r.status == "success")
-        failed = sum(1 for r in rows if r.status == "failed")
-        errored = sum(1 for r in rows if r.status == "error")
-        print(f"  {variant.name:16} success={succeeded}  failed={failed}  error={errored}")
 
 
 if __name__ == "__main__":
