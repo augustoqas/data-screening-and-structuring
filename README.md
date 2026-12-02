@@ -93,9 +93,22 @@ The LLM call is the easy part. The project is about everything around it:
 
 ## Architecture
 
-![Triage pipeline: message to prompt to LLM to validation, grounding and business-rule checks, with a retry loop and routing to success, needs_review or failed](docs/architecture.svg)
+```mermaid
+flowchart LR
+    CLI["CLI"] --> P["TriagePipeline"]
+    P --> PR["Versioned prompt<br/>+ fenced message"]
+    P --> I{{"LLMClient protocol"}}
+    I --> OC["OpenAIClient"] --> API[("OpenAI API<br/>Structured Outputs")]
+    I -. tests .-> FC["FakeLLMClient"]
+    P --> V["Pydantic validation<br/>+ normalisation"]
+    V --> G["Grounding check<br/>(no invented entities)"]
+    G --> BR["Business-rule check<br/>(policy violations)"]
+    BR -->|problems found,<br/>attempts left| P
+    BR -->|clean| O["success<br/>(auto-accepted)"]
+    BR -->|violations remain| R["needs_review<br/>(human queue)"]
+```
 
-A message is turned into a validated record, then routed: a clean result is auto-accepted, a flagged one is retried and, if still not trustworthy, sent to a human. Components, request flow, error handling, security and testing strategy, with detailed component and sequence diagrams, are in [docs/architecture.md](docs/architecture.md).
+Components, request flow, error handling, security and testing strategy are described in [docs/architecture.md](docs/architecture.md). A standalone image of the end-to-end flow is in [docs/architecture.svg](docs/architecture.svg).
 
 ## Getting started
 
