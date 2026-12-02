@@ -2,6 +2,7 @@
   "_comment": "OpenAI API prices in USD per 1,000,000 tokens. These change over time; update them from https://openai.com/api/pricing/ before trusting a cost number.",
   "prices_usd_per_1m_tokens": {
     "gpt-5.4-mini": { "input": 0.75, "cached_input": 0.075, "output": 4.5 },
-    "gpt-5.4-nano": { "input": 0.2, "output": 1.25 }
+    "gpt-5.4-nano": { "input": 0.2, "output": 1.25 },
+    "gpt-5.2": { "input": 1.75, "output": 14.0 }
   }
 }

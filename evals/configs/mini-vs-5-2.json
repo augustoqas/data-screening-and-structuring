@@ -1,0 +1,19 @@
+{
+  "name": "mini-vs-5-2",
+  "variants": [
+    {
+      "name": "mini",
+      "model": "gpt-5.4-mini",
+      "prompt_version": "v1",
+      "max_attempts": 1
+    },
+    {
+      "name": "gpt-5.2",
+      "model": "gpt-5.2",
+      "prompt_version": "v1",
+      "max_attempts": 1
+    }
+  ],
+  "repetitions": 3,
+  "concurrency": 5
+}
