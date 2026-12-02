@@ -62,3 +62,13 @@ jobs:
 
       - name: Pytest
         run: pytest -v
+
+  docker:
+    name: docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # ubuntu-latest ships with Docker; this just proves the image builds.
+      - name: Build image
+        run: docker build -t ecommerce-triage-api .

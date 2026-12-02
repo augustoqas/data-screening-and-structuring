@@ -168,7 +168,7 @@ The **review console** at `/` ([`static/review.html`](../src/triage/api/static/r
 
 ## Where this is going
 
-Phases 1 to 3 are built and described above. The diagram shows the end state; only the persistence and service layer (phase 4) is still ahead.
+All four phases are built and described above. The diagram shows the end state the project reached.
 
 ```mermaid
 flowchart LR
@@ -191,4 +191,4 @@ flowchart LR
 | 1 - Core | Schema, client, prompts, pipeline, CLI, CI | built |
 | 2 - Eval harness | Golden set, runner comparing configurations, accuracy / latency / cost metrics, comparative report | built |
 | 3 - Resilience | Business rules, grounding of extracted entities, retry with error feedback, human review queue | built |
-| 4 - Product | FastAPI service, SQLite persistence, review UI, Docker | next |
+| 4 - Product | FastAPI service, SQLite persistence, review UI, Docker | built |

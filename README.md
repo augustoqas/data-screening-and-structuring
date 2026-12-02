@@ -5,7 +5,7 @@
 
 > An LLM pipeline that turns messy customer support messages into validated, structured data, and an eval harness that proves, with numbers, how reliable it is.
 
-**Status:** Phases 1 to 3 complete (pipeline, eval harness, resilience). Phase 4 (product) is underway: a FastAPI service is in, persistence and a review UI are next. See the [roadmap](#roadmap).
+**Status:** All four phases complete: pipeline, eval harness, resilience layers, and a product layer (FastAPI service, SQLite persistence, review console, Docker). See the [roadmap](#roadmap).
 
 ## The problem
 
@@ -184,6 +184,16 @@ curl -s localhost:8000/messages -H 'content-type: application/json' \
   -H 'Idempotency-Key: order-7781' -d '{"message": "cadê meu pedido?"}'
 ```
 
+## Docker
+
+Run the whole service with one command, no Python setup required:
+
+```bash
+docker compose up --build        # builds the image and serves on http://localhost:8000
+```
+
+`OPENAI_API_KEY` is read from your `.env` (the same file the app uses); without it the service still starts and `/health` and `/docs` work, but triaging returns `503`. The SQLite database lives in a named volume (`triage-data`), so records survive `docker compose down` and restarts. The image is slim and runs as a non-root user. Stop with `Ctrl+C`, or `docker compose down` to remove the container (the volume, and its data, stays until `docker compose down -v`).
+
 ## Configuration
 
 Set in `.env` or as environment variables. Invalid values are rejected at startup with a clear message.
@@ -207,7 +217,7 @@ ruff check .              # lint
 ruff format .             # format
 ```
 
-CI runs lint and tests on Python 3.11, 3.12 and 3.13 for every pull request; `main` only accepts merges through pull requests with passing checks.
+CI runs lint and tests on Python 3.11, 3.12 and 3.13, and builds the Docker image, for every pull request; `main` only accepts merges through pull requests with passing checks.
 
 Unit tests check the code. Whether the *model* classifies messages correctly is a different question, answered by the eval harness in phase 2.
 
@@ -238,7 +248,9 @@ Unit tests check the code. Whether the *model* classifies messages correctly is 
 │   ├── taxonomy.md        # Meaning of every category, priority and field
 │   ├── evals/             # Measured baselines and analysis
 │   └── adr/               # Architecture decision records
-├── .github/workflows/     # CI
+├── .github/workflows/     # CI (lint, tests, Docker build)
+├── Dockerfile             # Slim, non-root image for the API
+├── docker-compose.yml     # One-command run, with a volume for the database
 ├── .env.example           # Configuration template
 └── pyproject.toml
 ```
@@ -259,9 +271,9 @@ Each phase ends in a usable, documented state. Work is tracked in [issues and mi
 - [x] **Phase 1 - Core:** data schema, OpenAI client, versioned prompts, pipeline, CLI, CI, architecture docs
 - [x] **Phase 2 - Eval harness:** golden set, runner comparing configurations, metrics (accuracy, p95 latency, cost per correct answer), comparative report, documented v1 baseline
 - [x] **Phase 3 - Resilience:** business-rule validation, grounding check, retry with error feedback, human review queue, each change measured against the baseline
-- [ ] **Phase 4 - Product:** FastAPI service, SQLite persistence, review UI, Docker
+- [x] **Phase 4 - Product:** FastAPI service, SQLite persistence, review UI, Docker
 
-Phase 3 is complete: the pipeline detects a bad answer, tries once to fix it, and routes whatever it still cannot trust to a human. Phase 4 puts a service and a review UI around it.
+All four phases are complete: a core pipeline, an eval harness that measures it, resilience layers that detect, retry and route bad answers to a human, and an HTTP service with a review console, persistence and a one-command Docker setup around it.
 
 ### Known limitations
 

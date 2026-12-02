@@ -1,0 +1,21 @@
+# Run the triage API with one command: `docker compose up --build`.
+#
+# OPENAI_API_KEY is read from a .env file in this directory (the same file the app uses) or
+# from the shell; without it the service still starts and /health and /docs work, but
+# triaging a message returns 503. The SQLite database lives in a named volume, so records
+# survive `docker compose down` and restarts.
+services:
+  api:
+    build: .
+    image: ecommerce-triage-api
+    ports:
+      - "8000:8000"
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - TRIAGE_DATABASE_PATH=/data/triage.db
+    volumes:
+      - triage-data:/data
+    restart: unless-stopped
+
+volumes:
+  triage-data:
