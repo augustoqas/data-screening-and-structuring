@@ -164,6 +164,8 @@ The service turns each pipeline outcome into a stored record and sets its review
 
 Dependency injection builds the real OpenAI-backed service lazily on first use, so the app starts, `/health` responds and `/docs` renders with no API key; triaging then returns `503` until a key is set. Tests inject a service backed by a fake client and the in-memory store, so every route runs end to end without the network. A provider error does not crash a request: it becomes a `failed` record in the queue, the same guarantee the pipeline gives a batch.
 
+The **review console** at `/` ([`static/review.html`](../src/triage/api/static/review.html)) is a single self-contained page (no build step, no framework) served by the same app. It lists the pending queue, shows each flagged item with its reason side by side with the original message, and lets a reviewer approve a draft or edit the fields and save a correction, by calling the same `/review` endpoints. A reviewer can clear the queue end to end without touching the database directly.
+
 ## Where this is going
 
 Phases 1 to 3 are built and described above. The diagram shows the end state; only the persistence and service layer (phase 4) is still ahead.

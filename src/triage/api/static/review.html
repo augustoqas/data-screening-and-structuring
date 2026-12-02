@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Triage review queue</title>
+    <style>
+      :root {
+        --bg: #f4f5f7;
+        --card: #ffffff;
+        --ink: #1b1f24;
+        --muted: #5b6673;
+        --line: #e1e5ea;
+        --accent: #2f6fed;
+        --warn: #b23b3b;
+        --ok: #1f8a4c;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+      }
+      header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 1rem 1.5rem;
+        background: var(--card);
+        border-bottom: 1px solid var(--line);
+        position: sticky;
+        top: 0;
+      }
+      header h1 { font-size: 1.15rem; margin: 0; }
+      header .sub { color: var(--muted); font-size: 0.85rem; }
+      button {
+        font: inherit;
+        border: 1px solid var(--line);
+        background: var(--card);
+        border-radius: 6px;
+        padding: 0.45rem 0.8rem;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent); }
+      button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+      button.ghost { color: var(--muted); }
+      main { max-width: 1000px; margin: 1.5rem auto; padding: 0 1rem; }
+      .empty, .error {
+        text-align: center;
+        color: var(--muted);
+        padding: 3rem 1rem;
+      }
+      .error { color: var(--warn); }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        margin-bottom: 1.25rem;
+        overflow: hidden;
+      }
+      .card .meta {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.6rem 1rem;
+        background: #fafbfc;
+        border-bottom: 1px solid var(--line);
+        font-size: 0.8rem;
+        color: var(--muted);
+      }
+      .flag {
+        padding: 0.6rem 1rem;
+        background: #fff7f5;
+        border-bottom: 1px solid var(--line);
+        color: var(--warn);
+        font-size: 0.88rem;
+      }
+      .flag ul { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+      .cols { display: grid; grid-template-columns: 1fr 1fr; }
+      @media (max-width: 720px) { .cols { grid-template-columns: 1fr; } }
+      .col { padding: 1rem; }
+      .col.message { border-right: 1px solid var(--line); background: #fcfcfd; }
+      @media (max-width: 720px) { .col.message { border-right: none; border-bottom: 1px solid var(--line); } }
+      .label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 0.25rem; }
+      .msg-text { white-space: pre-wrap; }
+      .field { margin-bottom: 0.7rem; }
+      .field label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 0.15rem; }
+      .field input, .field select, .field textarea {
+        width: 100%;
+        font: inherit;
+        padding: 0.35rem 0.5rem;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #fff;
+      }
+      .field textarea { resize: vertical; min-height: 3rem; }
+      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+      .actions { display: flex; gap: 0.6rem; padding: 0.8rem 1rem; border-top: 1px solid var(--line); }
+      .row-status { font-size: 0.82rem; color: var(--muted); align-self: center; margin-left: auto; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Triage review queue</h1>
+        <div class="sub">Flagged results waiting for a human. Approve a draft as-is, or correct it.</div>
+      </div>
+      <div style="display: flex; gap: 0.6rem; align-items: center">
+        <span id="count" class="sub"></span>
+        <button id="refresh" class="ghost">Refresh</button>
+      </div>
+    </header>
+    <main id="queue"><p class="empty">Loading...</p></main>
+
+    <script>
+      // These mirror the enums in triage.schemas; the /correct endpoint re-validates them.
+      const ENUMS = {
+        category: ["delivery_issue", "damaged_or_defective", "wrong_item", "return_or_exchange",
+          "refund_issue", "payment_issue", "order_change", "account_access",
+          "product_question", "out_of_scope"],
+        requested_action: ["refund", "replacement", "cancel_order", "delivery_update",
+          "information", "account_support", "other", "none"],
+        priority: ["low", "medium", "high", "urgent"],
+        sentiment: ["positive", "neutral", "frustrated", "angry"],
+      };
+      // A blank draft for records that failed to parse (no result to pre-fill).
+      const BLANK = {
+        category: "out_of_scope", requested_action: "none", priority: "low",
+        priority_reason: "", sentiment: "neutral", summary: "",
+        order_ids: [], products: [], amounts_brl: [],
+      };
+
+      const queue = document.getElementById("queue");
+      const countEl = document.getElementById("count");
+      document.getElementById("refresh").addEventListener("click", load);
+
+      function esc(s) {
+        return String(s).replace(/[&<>"]/g, (c) =>
+          ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      }
+
+      function select(name, value) {
+        const opts = ENUMS[name].map(
+          (o) => `<option ${o === value ? "selected" : ""}>${o}</option>`).join("");
+        return `<select data-field="${name}">${opts}</select>`;
+      }
+
+      function card(rec) {
+        const draft = rec.result || BLANK;
+        const violations = (rec.rule_violations || [])
+          .map((v) => `<li>${esc(v.rule)}: ${esc(v.message)}</li>`).join("");
+        const flag = rec.review_reason
+          ? `<div class="flag">${esc(rec.review_reason)}<ul>${violations}</ul></div>`
+          : (rec.error ? `<div class="flag">failed: ${esc(rec.error)}</div>` : "");
+        const el = document.createElement("article");
+        el.className = "card";
+        el.dataset.id = rec.id;
+        el.innerHTML = `
+          <div class="meta">
+            <span>${esc(rec.id.slice(0, 8))} &middot; ${esc(rec.status)}</span>
+            <span>${esc(rec.created_at)}</span>
+          </div>
+          ${flag}
+          <div class="cols">
+            <div class="col message">
+              <div class="label">Original message</div>
+              <div class="msg-text">${esc(rec.message)}</div>
+            </div>
+            <div class="col">
+              <div class="label">Structured output (editable)</div>
+              <div class="grid2">
+                <div class="field"><label>category</label>${select("category", draft.category)}</div>
+                <div class="field"><label>requested_action</label>${select("requested_action", draft.requested_action)}</div>
+                <div class="field"><label>priority</label>${select("priority", draft.priority)}</div>
+                <div class="field"><label>sentiment</label>${select("sentiment", draft.sentiment)}</div>
+              </div>
+              <div class="field"><label>summary</label><textarea data-field="summary">${esc(draft.summary)}</textarea></div>
+              <div class="field"><label>priority_reason</label><input data-field="priority_reason" value="${esc(draft.priority_reason)}" /></div>
+              <div class="field"><label>order_ids (comma-separated)</label><input data-field="order_ids" value="${esc(draft.order_ids.join(", "))}" /></div>
+              <div class="field"><label>products (comma-separated)</label><input data-field="products" value="${esc(draft.products.join(", "))}" /></div>
+              <div class="field"><label>amounts_brl (comma-separated)</label><input data-field="amounts_brl" value="${esc(draft.amounts_brl.join(", "))}" /></div>
+            </div>
+          </div>
+          <div class="actions">
+            ${rec.result ? '<button data-act="approve" class="primary">Approve as-is</button>' : ""}
+            <button data-act="correct">Save correction</button>
+            <span class="row-status"></span>
+          </div>`;
+        el.querySelector('[data-act="correct"]').addEventListener("click", () => correct(el));
+        const approve = el.querySelector('[data-act="approve"]');
+        if (approve) approve.addEventListener("click", () => act(el, `/review/${rec.id}/approve`, null));
+        return el;
+      }
+
+      function collect(el) {
+        const get = (f) => el.querySelector(`[data-field="${f}"]`).value;
+        const list = (f) => get(f).split(",").map((s) => s.trim()).filter(Boolean);
+        return {
+          category: get("category"),
+          requested_action: get("requested_action"),
+          priority: get("priority"),
+          priority_reason: get("priority_reason"),
+          sentiment: get("sentiment"),
+          summary: get("summary"),
+          order_ids: list("order_ids"),
+          products: list("products"),
+          amounts_brl: list("amounts_brl").map(Number),
+        };
+      }
+
+      function correct(el) {
+        act(el, `/review/${el.dataset.id}/correct`, collect(el));
+      }
+
+      async function act(el, url, body) {
+        const status = el.querySelector(".row-status");
+        status.textContent = "Saving...";
+        try {
+          const resp = await fetch(url, {
+            method: "POST",
+            headers: body ? { "content-type": "application/json" } : {},
+            body: body ? JSON.stringify(body) : undefined,
+          });
+          if (!resp.ok) {
+            const detail = await resp.json().catch(() => ({}));
+            status.textContent = "Error: " + (JSON.stringify(detail.detail) || resp.status);
+            return;
+          }
+          el.remove();
+          updateCount(document.querySelectorAll(".card").length);
+        } catch (err) {
+          status.textContent = "Network error";
+        }
+      }
+
+      function updateCount(n) {
+        countEl.textContent = n === 0 ? "queue empty" : `${n} pending`;
+        if (n === 0 && !queue.querySelector(".card")) {
+          queue.innerHTML = '<p class="empty">Nothing to review. The queue is clear.</p>';
+        }
+      }
+
+      async function load() {
+        queue.innerHTML = '<p class="empty">Loading...</p>';
+        try {
+          const resp = await fetch("/review/pending");
+          if (!resp.ok) throw new Error(resp.status);
+          const items = await resp.json();
+          queue.innerHTML = "";
+          items.forEach((rec) => queue.appendChild(card(rec)));
+          updateCount(items.length);
+        } catch (err) {
+          queue.innerHTML = '<p class="error">Could not load the queue. Is the server running?</p>';
+          countEl.textContent = "";
+        }
+      }
+
+      load();
+    </script>
+  </body>
+</html>

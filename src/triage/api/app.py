@@ -20,9 +20,11 @@ and ``/docs`` renders, even with no API key configured).
 from __future__ import annotations
 
 from functools import lru_cache
+from importlib.resources import files
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.responses import HTMLResponse
 
 from triage.api.schemas import BatchTriageRequest, TriageRequest
 from triage.api.service import NotPending, RecordNotFound, TriageService
@@ -37,6 +39,10 @@ DESCRIPTION = (
     "Turns messy e-commerce support messages into validated, structured data, and routes "
     "anything it cannot trust to a human-review queue."
 )
+
+# The review console is a single static page that calls the /review endpoints. Read once at
+# import (it is packaged alongside this module, like the prompt files).
+_REVIEW_HTML = (files("triage.api") / "static" / "review.html").read_text(encoding="utf-8")
 
 
 def create_app(service: TriageService | None = None) -> FastAPI:
@@ -106,6 +112,11 @@ ServiceDep = Annotated[TriageService, Depends(get_service)]
 
 
 def _register_routes(app: FastAPI) -> None:
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def review_console() -> str:
+        """The human-review UI: a static page that drives the /review endpoints."""
+        return _REVIEW_HTML
+
     @app.get("/health", tags=["health"], summary="Liveness probe")
     def health() -> dict[str, str]:
         return {"status": "ok"}
