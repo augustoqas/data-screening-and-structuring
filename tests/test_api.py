@@ -81,6 +81,38 @@ def test_health(client: TestClient) -> None:
     assert client.get("/health").json() == {"status": "ok"}
 
 
+def test_review_console_is_served(client: TestClient) -> None:
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/html")
+    assert "Triage review queue" in resp.text
+    assert "/review/pending" in resp.text  # the page drives the review endpoints
+
+
+def test_reviewer_can_clear_the_queue(client: TestClient) -> None:
+    # Two flagged items land in the queue.
+    a = client.post("/messages", json={"message": "spam um"}).json()
+    b = client.post("/messages", json={"message": "spam dois"}).json()
+    assert len(client.get("/review/pending").json()) == 2
+
+    # The reviewer approves one and corrects the other, both via the endpoints the UI uses.
+    assert client.post(f"/review/{a['id']}/approve").status_code == 200
+    correction = valid_payload(
+        category="out_of_scope",
+        requested_action="none",
+        priority="low",
+        order_ids=[],
+        amounts_brl=[],
+        products=[],
+    )
+    assert client.post(f"/review/{b['id']}/correct", json=correction).status_code == 200
+
+    # The queue is now clear, and the decisions persisted (fetch still shows them reviewed).
+    assert client.get("/review/pending").json() == []
+    assert client.get(f"/messages/{a['id']}").json()["review_state"] == "approved"
+    assert client.get(f"/messages/{b['id']}").json()["review_state"] == "corrected"
+
+
 def test_openapi_lists_every_route(client: TestClient) -> None:
     paths = client.get("/openapi.json").json()["paths"]
     assert {

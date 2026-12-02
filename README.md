@@ -157,7 +157,8 @@ The same pipeline is exposed over HTTP with FastAPI. Start the server:
 triage-api                       # serves on http://127.0.0.1:8000
 ```
 
-Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for interactive, self-documenting OpenAPI docs you can send requests from.
+- [http://127.0.0.1:8000/](http://127.0.0.1:8000/) is the **review console**: a page where a human clears the flagged queue (approve a draft, or correct it field by field), side by side with the original message.
+- [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) is the interactive, self-documenting OpenAPI page you can send requests from.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -169,7 +170,7 @@ Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for interactive, s
 | `POST` | `/review/{id}/approve` | Accept a flagged draft as correct |
 | `POST` | `/review/{id}/correct` | Replace a flagged draft with a corrected result |
 
-A clean result is stored as `auto_approved`; a `needs_review` or `failed` one goes to the pending queue, so the review endpoints are where the phase-3 routing becomes actionable. Records persist to SQLite (`TRIAGE_DATABASE_PATH`, default `triage.db`), so they survive a restart; every model attempt, with its cost and error, is stored in its own row for auditing. The storage lives behind a small interface, so moving from the earlier in-memory store to SQLite changed no route or service code. The server starts without an API key, so `/health` and `/docs` always work; triaging a message returns `503` until `OPENAI_API_KEY` is set.
+A clean result is stored as `auto_approved`; a `needs_review` or `failed` one goes to the pending queue, so the review endpoints (and the console at `/`) are where the phase-3 routing becomes actionable. Records persist to SQLite (`TRIAGE_DATABASE_PATH`, default `triage.db`), so they survive a restart; every model attempt, with its cost and error, is stored in its own row for auditing. The storage lives behind a small interface, so moving from the earlier in-memory store to SQLite changed no route or service code. The server starts without an API key, so `/health` and `/docs` always work; triaging a message returns `503` until `OPENAI_API_KEY` is set.
 
 ```bash
 curl -s localhost:8000/messages -H 'content-type: application/json' \
@@ -225,7 +226,7 @@ Unit tests check the code. Whether the *model* classifies messages correctly is 
 │   ├── config.py          # Settings from environment / .env
 │   ├── cli.py             # `triage` command
 │   ├── eval/              # Eval harness: dataset, runner, metrics, report
-│   └── api/               # FastAPI service: app, routes, service, SQLite + in-memory stores
+│   └── api/               # FastAPI service: app, routes, service, stores, review console (static/)
 ├── evals/
 │   ├── golden_set.jsonl   # 100 labelled test cases
 │   ├── configs/           # Comparison configs (which variants to run)
