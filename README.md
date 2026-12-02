@@ -46,19 +46,21 @@ What every value means is defined in the [taxonomy](docs/taxonomy.md).
 
 ## How reliable is it?
 
-The eval harness runs a labelled [golden set](evals/golden_set.jsonl) of 34 cases (3 repetitions each) through the pipeline and scores the output. Prompt `v1`, measured 2026-11-30 ([full analysis](docs/evals/baseline-v1.md)):
+The eval harness runs a labelled [golden set](evals/golden_set.jsonl) of 100 cases (3 repetitions each) through the pipeline and scores the output. Prompt `v1`, `gpt-5.4-mini` (the default), measured 2026-12-02:
 
-| Metric | `gpt-5.4-mini` | `gpt-5.4-nano` |
-|---|---|---|
-| Exact match (all fields correct) | **74%** | 62% |
-| Structural validity | 100% | 100% |
-| Accuracy: category / action / priority | 97% / 97% / 87% | 94% / 93% / 84% |
-| Hallucinated entities | 0% | 0% |
-| Consistency across repetitions | 82% | 71% |
-| Latency p95 | 2349ms | 1884ms |
-| Cost per correct answer | $0.00157 | $0.00050 |
+| Metric | `gpt-5.4-mini` |
+|---|---|
+| Exact match (all fields correct) | **61%** |
+| Structural validity | 100% |
+| Accuracy: category / action / priority | 94% / 93% / 79% |
+| Hallucinated entities | 0% |
+| Consistency across repetitions | 76% |
+| Latency p95 | 3403ms |
+| Cost per correct answer | $0.00187 |
 
-Both models produce valid JSON every time and never invent an order number or amount. The remaining gap is semantic: priority is the weakest field (87%), and its errors cluster on genuine judgement calls, which is what the business rules in phase 3 target. `nano` is far cheaper but regresses across the board, so `mini` is the default. The harness is what turns these claims into numbers instead of impressions.
+The model produces valid JSON every time and never invents an order number or amount. The remaining gap is semantic: priority and the subjective fields (`requested_action`, `sentiment`) are the weakest, and their errors cluster on genuine judgement calls, which is what the phase-3 business rules target. The harness is what turns these claims into numbers instead of impressions.
+
+These numbers are measured on the current 100-case set; the earlier, easier 34-case set scored higher (74% exact match), which says more about the benchmark than the model. Two comparisons are documented: the original [mini vs nano baseline](docs/evals/baseline-v1.md) (34 cases), and [mini vs the larger gpt-5.2](docs/evals/model-comparison-5-2.md) (100 cases), where the pricier model does not earn its 2.6x cost.
 
 ## Design highlights
 
@@ -225,7 +227,7 @@ Unit tests check the code. Whether the *model* classifies messages correctly is 
 │   ├── eval/              # Eval harness: dataset, runner, metrics, report
 │   └── api/               # FastAPI service: app, routes, service, SQLite + in-memory stores
 ├── evals/
-│   ├── golden_set.jsonl   # 34 labelled test cases
+│   ├── golden_set.jsonl   # 100 labelled test cases
 │   ├── configs/           # Comparison configs (which variants to run)
 │   └── prices.json        # Token prices for cost metrics
 ├── tests/                 # pytest suite (fake LLM client, no network)
