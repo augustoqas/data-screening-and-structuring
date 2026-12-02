@@ -5,7 +5,7 @@
 
 > An LLM pipeline that turns messy customer support messages into validated, structured data, and an eval harness that proves, with numbers, how reliable it is.
 
-**Status:** Phase 1 (core pipeline) complete. Phase 2 (eval harness) is next. See the [roadmap](#roadmap).
+**Status:** Phases 1 to 3 complete (pipeline, eval harness, resilience). Phase 4 (product) is underway: a FastAPI service is in, persistence and a review UI are next. See the [roadmap](#roadmap).
 
 ## The problem
 
@@ -147,6 +147,33 @@ if outcome.status == "success":
     print(outcome.result.category)  # wrong_item
 ```
 
+## HTTP API
+
+The same pipeline is exposed over HTTP with FastAPI. Start the server:
+
+```bash
+triage-api                       # serves on http://127.0.0.1:8000
+```
+
+Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for interactive, self-documenting OpenAPI docs you can send requests from.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/health` | Liveness probe |
+| `POST` | `/messages` | Triage one message |
+| `POST` | `/messages/batch` | Triage up to 100 messages at once |
+| `GET` | `/messages/{id}` | Fetch a stored record |
+| `GET` | `/review/pending` | List records awaiting human review |
+| `POST` | `/review/{id}/approve` | Accept a flagged draft as correct |
+| `POST` | `/review/{id}/correct` | Replace a flagged draft with a corrected result |
+
+A clean result is stored as `auto_approved`; a `needs_review` or `failed` one goes to the pending queue, so the review endpoints are where the phase-3 routing becomes actionable. Records are kept in memory for now; a database backs them in the next step (the storage lives behind a small interface, so the routes do not change). The server starts without an API key, so `/health` and `/docs` always work; triaging a message returns `503` until `OPENAI_API_KEY` is set.
+
+```bash
+curl -s localhost:8000/messages -H 'content-type: application/json' \
+  -d '{"message": "comprei um fone, pedido #48213, chegou quebrado"}'
+```
+
 ## Configuration
 
 Set in `.env` or as environment variables. Invalid values are rejected at startup with a clear message.
@@ -187,7 +214,8 @@ Unit tests check the code. Whether the *model* classifies messages correctly is 
 │   ├── rules.py           # Business-rule engine: policy checks over a valid result
 │   ├── config.py          # Settings from environment / .env
 │   ├── cli.py             # `triage` command
-│   └── eval/              # Eval harness: dataset, runner, metrics, report
+│   ├── eval/              # Eval harness: dataset, runner, metrics, report
+│   └── api/               # FastAPI service: app, routes, service, storage protocol
 ├── evals/
 │   ├── golden_set.jsonl   # 34 labelled test cases
 │   ├── configs/           # Comparison configs (which variants to run)
@@ -231,4 +259,4 @@ Phase 3 is complete: the pipeline detects a bad answer, tries once to fix it, an
 
 ## Tech stack
 
-Python · Pydantic v2 · pydantic-settings · OpenAI API (Structured Outputs) · pytest · Ruff · GitHub Actions
+Python · Pydantic v2 · pydantic-settings · OpenAI API (Structured Outputs) · FastAPI · Uvicorn · pytest · Ruff · GitHub Actions

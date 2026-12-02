@@ -147,6 +147,22 @@ CI runs `ruff` and `pytest` on Python 3.11, 3.12 and 3.13 for every pull request
 
 Unit tests check that the **code** is correct. They cannot tell whether the **model** classifies messages well; that is the job of the eval harness in phase 2, which runs a labelled golden set against the real API.
 
+## HTTP API (phase 4)
+
+The same pipeline is exposed over HTTP with FastAPI ([`src/triage/api/`](../src/triage/api/)). Three layers keep the HTTP concerns and the triage logic apart:
+
+| Layer | Responsibility |
+|---|---|
+| [`app.py`](../src/triage/api/app.py) | Routes and HTTP wiring: request models, status codes, translating service errors into `404` / `409` / `422`, dependency injection |
+| [`service.py`](../src/triage/api/service.py) | Application logic: triage a message, store it, and run the review workflow. Raises plain exceptions, not HTTP ones, so it stays framework-independent |
+| [`store.py`](../src/triage/api/store.py) | The `MessageStore` protocol and an in-memory implementation; the record type |
+
+Storage is a protocol with one in-memory implementation today; the SQLite backend (issue #17) will satisfy the same protocol, so neither the routes nor the service change. This is the `LLMClient` pattern again: depend on a small interface, not a concrete backend.
+
+The service turns each pipeline outcome into a stored record and sets its review state: a clean `success` is `auto_approved`, while `needs_review` and `failed` go to a `pending` queue. The review endpoints (`GET /review/pending`, `POST /review/{id}/approve`, `POST /review/{id}/correct`) are where the phase-3 routing becomes an actual human workflow, and a correction is validated as a `TriageResult`, by the same model that validated the model's own answer.
+
+Dependency injection builds the real OpenAI-backed service lazily on first use, so the app starts, `/health` responds and `/docs` renders with no API key; triaging then returns `503` until a key is set. Tests inject a service backed by a fake client and the in-memory store, so every route runs end to end without the network. A provider error does not crash a request: it becomes a `failed` record in the queue, the same guarantee the pipeline gives a batch.
+
 ## Where this is going
 
 Phases 1 to 3 are built and described above. The diagram shows the end state; only the persistence and service layer (phase 4) is still ahead.
