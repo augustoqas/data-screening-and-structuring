@@ -60,7 +60,21 @@ The eval harness runs a labelled [golden set](evals/golden_set.jsonl) of 100 cas
 
 The model produces valid JSON every time and never invents an order number or amount. The remaining gap is semantic: priority and the subjective fields (`requested_action`, `sentiment`) are the weakest, and their errors cluster on genuine judgement calls, which is what the phase-3 business rules target. The harness is what turns these claims into numbers instead of impressions.
 
-These numbers are measured on the current 100-case set; the earlier, easier 34-case set scored higher (74% exact match), which says more about the benchmark than the model. Two comparisons are documented: the original [mini vs nano baseline](docs/evals/baseline-v1.md) (34 cases), and [mini vs the larger gpt-5.2](docs/evals/model-comparison-5-2.md) (100 cases), where the pricier model does not earn its 2.6x cost.
+These numbers are measured on the current 100-case set; the earlier, easier 34-case set scored higher (74% exact match), which says more about the benchmark than the model.
+
+### Choosing the model with data
+
+The harness is what makes model choice a measurement, not a guess. Running the 100-case set against a larger model (`gpt-5.2`) showed it does not earn its cost ([full analysis](docs/evals/model-comparison-5-2.md)):
+
+| Metric | `gpt-5.4-mini` | `gpt-5.2` |
+|---|---|---|
+| Exact match | **61%** | 58% |
+| Accuracy: category / action / priority | 94% / 93% / 79% | 94% / 88% / **83%** |
+| Consistency across repetitions | 76% | **87%** |
+| Cost per request | $0.00115 | $0.00301 (+163%) |
+| Cost per correct answer | $0.00187 | $0.00519 |
+
+`gpt-5.2` is equal on category and entity grounding, better on priority and consistency, but marginally lower on exact match at 2.6x the cost and higher latency, and most of its gap is in the subjective fields (`requested_action`, `sentiment`). `gpt-5.4-mini` stays the default. (The original [mini vs nano baseline](docs/evals/baseline-v1.md) is kept as a 34-case historical record.)
 
 ## Design highlights
 
@@ -79,22 +93,9 @@ The LLM call is the easy part. The project is about everything around it:
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    CLI["CLI"] --> P["TriagePipeline"]
-    P --> PR["Versioned prompt<br/>+ fenced message"]
-    P --> I{{"LLMClient protocol"}}
-    I --> OC["OpenAIClient"] --> API[("OpenAI API<br/>Structured Outputs")]
-    I -. tests .-> FC["FakeLLMClient"]
-    P --> V["Pydantic validation<br/>+ normalisation"]
-    V --> G["Grounding check<br/>(no invented entities)"]
-    G --> BR["Business-rule check<br/>(policy violations)"]
-    BR -->|problems found,<br/>attempts left| P
-    BR -->|clean| O["success<br/>(auto-accepted)"]
-    BR -->|violations remain| R["needs_review<br/>(human queue)"]
-```
+![Triage pipeline: message to prompt to LLM to validation, grounding and business-rule checks, with a retry loop and routing to success, needs_review or failed](docs/architecture.svg)
 
-Components, request flow, error handling, security and testing strategy are described in [docs/architecture.md](docs/architecture.md).
+A message is turned into a validated record, then routed: a clean result is auto-accepted, a flagged one is retried and, if still not trustworthy, sent to a human. Components, request flow, error handling, security and testing strategy, with detailed component and sequence diagrams, are in [docs/architecture.md](docs/architecture.md).
 
 ## Getting started
 
