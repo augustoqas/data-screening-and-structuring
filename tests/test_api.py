@@ -51,8 +51,10 @@ class StubClient:
 
     def __init__(self) -> None:
         self.model = "fake-model"
+        self.calls = 0
 
     def complete(self, messages: list[dict[str, str]], json_schema: dict, schema_name: str):
+        self.calls += 1
         text = messages[-1]["content"]
         payload = flagged_payload() if "spam" in text else clean_payload()
         return LLMResponse(
@@ -199,6 +201,27 @@ def test_correct_rejects_an_invalid_result(client: TestClient) -> None:
     flagged = client.post("/messages", json={"message": "spam aqui"}).json()
     bad = valid_payload(priority="critical")  # not an allowed priority
     assert client.post(f"/review/{flagged['id']}/correct", json=bad).status_code == 422
+
+
+def test_idempotency_key_returns_the_same_record_without_recomputing() -> None:
+    stub = StubClient()
+    service = TriageService(TriagePipeline(stub, max_attempts=1), InMemoryStore())
+    client = TestClient(create_app(service=service))
+    headers = {"Idempotency-Key": "order-42"}
+
+    first = client.post("/messages", json={"message": "esse fone tem garantia?"}, headers=headers)
+    second = client.post("/messages", json={"message": "esse fone tem garantia?"}, headers=headers)
+
+    assert first.status_code == 201
+    assert first.json()["id"] == second.json()["id"]  # same record returned
+    assert stub.calls == 1  # the model was not called a second time
+
+
+def test_attempts_are_recorded_on_the_record(client: TestClient) -> None:
+    body = client.post("/messages", json={"message": "esse fone tem garantia?"}).json()
+    assert len(body["attempts"]) == 1
+    assert body["attempts"][0]["status"] == "success"
+    assert body["attempts"][0]["input_tokens"] == 100
 
 
 def test_missing_api_key_yields_503(monkeypatch: pytest.MonkeyPatch) -> None:

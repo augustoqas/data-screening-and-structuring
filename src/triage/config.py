@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     )
     model: str = "gpt-5.4-mini"
     prompt_version: str = "v1"
+    # Where the API persists messages. A file path keeps data across restarts; ":memory:"
+    # is an ephemeral SQLite database for a throwaway run.
+    database_path: str = "triage.db"
     # One retry by default: if the first answer breaks a rule or fails to parse, the model
     # is told what was wrong and asked again. 1 disables retries.
     max_attempts: int = Field(default=2, ge=1)
