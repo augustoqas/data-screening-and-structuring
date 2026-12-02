@@ -120,7 +120,7 @@ def test_best_attempt_is_kept_when_none_is_clean() -> None:
     better = violating_out_of_scope()  # out_of_scope_priority + urgent_is_reserved
     outcome = TriagePipeline(FakeLLMClient(worse, better), max_attempts=2).run("spam")
 
-    assert outcome.status is Status.SUCCESS
+    assert outcome.status is Status.NEEDS_REVIEW  # still flagged, so routed to a human
     assert len(outcome.attempts) == 2
     assert len(outcome.rule_violations) == 2  # the better (second) attempt
 
@@ -130,7 +130,7 @@ def test_a_parsed_attempt_beats_a_later_unparseable_one() -> None:
     client = FakeLLMClient(violating_out_of_scope(), "{ broken json")
     outcome = TriagePipeline(client, max_attempts=2).run("spam aqui")
 
-    assert outcome.status is Status.SUCCESS
+    assert outcome.status is Status.NEEDS_REVIEW  # the parsed (flagged) answer is kept
     assert outcome.result is not None
     assert len(outcome.attempts) == 2
 
@@ -172,7 +172,7 @@ def test_provider_error_after_a_usable_answer_keeps_the_answer() -> None:
     client = FakeLLMClient(violating_out_of_scope(), LLMError("RateLimitError", latency_ms=50))
     outcome = TriagePipeline(client, max_attempts=2).run("spam")
 
-    assert outcome.status is Status.SUCCESS  # the first, flagged answer is kept
+    assert outcome.status is Status.NEEDS_REVIEW  # the first, flagged answer is kept
     assert outcome.rule_violations
     assert len(outcome.attempts) == 2
     assert outcome.attempts[1].status is Status.FAILED

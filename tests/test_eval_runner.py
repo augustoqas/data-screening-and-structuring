@@ -35,7 +35,8 @@ class DeterministicClient:
                 payload = behaviour
                 break
         else:
-            payload = valid_payload()
+            # Entity-free so it grounds against any message: a clean `success` by default.
+            payload = valid_payload(order_ids=[], amounts_brl=[], products=[])
         return LLMResponse(
             content=json.dumps(payload, ensure_ascii=False),
             model=f"{self.model}-dated",

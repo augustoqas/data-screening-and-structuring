@@ -14,15 +14,17 @@ an outcome with ``status=failed`` and a readable ``error``, because in productio
 answer to one message must not crash a batch of thousands. It *does* raise for caller
 mistakes (an empty message), which are bugs to fix rather than conditions to handle.
 
-Two checks run over a parsed result and record their findings on ``rule_violations``
-without, on their own, failing the outcome (the data is usable, just flagged for review):
+Two checks run over a parsed result and record their findings on ``rule_violations``:
 
 * :func:`triage.grounding.check_grounding` confirms every extracted order id and amount
   appears in the original message, so the model cannot invent one;
 * :mod:`triage.rules` confirms the result is coherent with the triage policy (for example,
   ``out_of_scope`` must be ``low`` priority).
 
-Those same findings, phrased for the model, are what a retry feeds back.
+Those same findings, phrased for the model, are what a retry feeds back. If violations
+survive every retry, the result is routed to ``needs_review`` instead of ``success``: it is
+a usable draft, but a human confirms it before it is trusted. Only a parsed, violation-free
+answer is auto-accepted. Nothing invalid reaches ``success``.
 """
 
 from __future__ import annotations
@@ -43,6 +45,14 @@ from triage.schemas import (
     Violation,
     to_openai_json_schema,
 )
+
+
+def _review_reason(violations: list[Violation]) -> str:
+    """One-line summary of why a parsed result was routed to human review."""
+    rules = sorted({v.rule for v in violations})
+    noun = "issue" if len(violations) == 1 else "issues"
+    return f"{len(violations)} unresolved {noun} after retries: {', '.join(rules)}"
+
 
 MAX_MESSAGE_CHARS = 5_000
 SCHEMA_NAME = "triage_result"
@@ -198,16 +208,28 @@ class TriagePipeline:
         )
 
     def _finalize(self, best: _Candidate, attempts: list[Attempt]) -> TriageOutcome:
-        """Assemble the outcome from the chosen attempt, summing cost over all attempts."""
+        """Assemble the outcome from the chosen attempt, summing cost over all attempts.
+
+        Routing: an answer that never parsed is ``failed``; one that parsed but still has
+        violations after every retry is ``needs_review`` (a usable draft a human confirms);
+        only a parsed, violation-free answer is ``success`` and auto-accepted.
+        """
         input_tokens = sum(a.input_tokens for a in attempts)
         output_tokens = sum(a.output_tokens for a in attempts)
         latency_ms = sum(a.latency_ms for a in attempts)
 
-        status = Status.SUCCESS if best.result is not None else Status.FAILED
+        if best.result is None:
+            status, review_reason = Status.FAILED, None
+        elif best.violations:
+            status, review_reason = Status.NEEDS_REVIEW, _review_reason(best.violations)
+        else:
+            status, review_reason = Status.SUCCESS, None
+
         return TriageOutcome(
             status=status,
             result=best.result,
             error=best.error,
+            review_reason=review_reason,
             raw_output=best.raw_output,
             rule_violations=best.violations,
             attempts=attempts,

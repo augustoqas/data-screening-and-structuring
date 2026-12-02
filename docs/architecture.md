@@ -75,7 +75,7 @@ sequenceDiagram
     CLI-->>U: outcome (best attempt, summed cost) as JSON + exit code
 ```
 
-The loop runs once when `max_attempts` is 1 (retry disabled). A provider error (`LLMError`) breaks out immediately: there is no answer to correct, and the SDK already retried transient failures. The best attempt seen is returned, and every attempt is kept on the outcome.
+The loop runs once when `max_attempts` is 1 (retry disabled). A provider error (`LLMError`) breaks out immediately: there is no answer to correct, and the SDK already retried transient failures. The best attempt seen is returned, and every attempt is kept on the outcome. The outcome's `status` is then the routing decision: `success` (clean, auto-accepted), `needs_review` (parsed but still flagged, sent to a human), or `failed` (no usable result). The CLI maps these to exit codes 0, 3 and 1.
 
 ## The data contract
 
@@ -123,6 +123,12 @@ The grounding and business-rule checks produce short, specific error messages fo
 
 The pipeline keeps the best attempt (a parsed answer beats an unparsed one; among parsed, fewer violations wins) and records every attempt on the outcome, with cost and latency summed across them, so a retry is never hidden. Because retry only ever acts on an already-flagged answer, it cannot make a clean answer worse: on the v1 golden set it fixed 54% of the answers it touched and broke none, for about 14% more cost per request and no real change in cost per correct answer. See the [measured impact](evals/retry-v1.md).
 
+## Human-review queue
+
+The final routing decision runs on the chosen attempt. A parsed, violation-free answer is `success` and auto-accepted. An answer that parsed but still carries a grounding or business-rule violation after every retry is `needs_review`: the result is attached (a usable draft) along with a `review_reason`, but it is not trusted until a human confirms it. An answer that never parsed is `failed`. Only `success` is auto-accepted, so nothing invalid reaches the database.
+
+The eval metrics gain a `review_rate`, and `needs_review` counts as structurally valid and is still graded for accuracy, so sending a draft to a human never hides whether the model was right. With retry off, the queue sends only genuinely wrong answers to people (100% precision on the v1 set) and raises auto-accepted accuracy from 76% to 85%; with retry on, retry resolves most violations first, so the queue becomes the safety net for what retry cannot repair. The [trade-off](evals/review-v1.md), including the case where a rule is satisfied the wrong way, is measured and documented.
+
 ## Security
 
 - **Secrets.** The API key is read from the environment or a git-ignored `.env` file and stored as a `SecretStr`, so it is masked if settings are printed or logged. This protects against accidental exposure in logs only: the key is still in process memory, as it must be to call the API. GitHub secret scanning with push protection is enabled on the repository.
@@ -143,15 +149,17 @@ Unit tests check that the **code** is correct. They cannot tell whether the **mo
 
 ## Where this is going
 
+Phases 1 to 3 are built and described above. The diagram shows the end state; only the persistence and service layer (phase 4) is still ahead.
+
 ```mermaid
 flowchart LR
     M[Message] --> PB[Prompt builder]
     PB --> L[LLM]
-    L --> V{Validation<br/>schema + rules + grounding}
-    V -- valid --> DB[(SQLite)]
-    V -- invalid --> R[Retry with error feedback]
+    L --> V{Validation<br/>schema + grounding + rules}
+    V -- clean --> DB[(SQLite)]
+    V -- flagged, attempts left --> R[Retry with error feedback]
     R --> L
-    R -- still invalid --> Q[Human review queue]
+    V -- flagged, attempts out --> Q[Human review queue]
     Q --> DB
     E[Eval harness] -. measures .-> PB
     E -. measures .-> L
@@ -159,9 +167,9 @@ flowchart LR
     DB --> API[FastAPI + review UI]
 ```
 
-| Phase | Adds |
-|---|---|
-| 1 - Core (this document) | Schema, client, prompts, pipeline, CLI, CI |
-| 2 - Eval harness | Golden set, runner comparing configurations, accuracy / latency / cost metrics, comparative report |
-| 3 - Resilience | Business rules, grounding of extracted entities, retry with error feedback, human review queue |
-| 4 - Product | FastAPI service, SQLite persistence, review UI, Docker |
+| Phase | Adds | Status |
+|---|---|---|
+| 1 - Core | Schema, client, prompts, pipeline, CLI, CI | built |
+| 2 - Eval harness | Golden set, runner comparing configurations, accuracy / latency / cost metrics, comparative report | built |
+| 3 - Resilience | Business rules, grounding of extracted entities, retry with error feedback, human review queue | built |
+| 4 - Product | FastAPI service, SQLite persistence, review UI, Docker | next |

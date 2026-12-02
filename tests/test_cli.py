@@ -31,7 +31,18 @@ class FakeTTY(io.StringIO):
 @pytest.fixture
 def fake_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Patch settings and the client factory; return what the CLI built, for inspection."""
-    built: dict[str, Any] = {"script": [valid_payload()]}
+    # A clean, entity-free answer so the generic wiring tests land on `success` for any
+    # message; tests that care about entities or routing set their own script.
+    clean = valid_payload(
+        category="product_question",
+        requested_action="information",
+        priority="low",
+        sentiment="neutral",
+        order_ids=[],
+        amounts_brl=[],
+        products=[],
+    )
+    built: dict[str, Any] = {"script": [clean]}
 
     def make_client(model: str, **kwargs: Any) -> FakeLLMClient:
         built["model"] = model
@@ -56,7 +67,9 @@ def run(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, 
 
 
 def test_message_argument_prints_success_json(fake_env: dict[str, Any], capsys) -> None:
-    code, out, _ = run(["pedido #48213 chegou quebrado"], capsys)
+    # A clean answer whose entities are all present in the message: auto-accepted.
+    fake_env["script"] = [valid_payload(order_ids=["#48213"], amounts_brl=[199.9], products=[])]
+    code, out, _ = run(["pedido #48213 chegou quebrado, paguei R$ 199,90"], capsys)
     outcome = json.loads(out)
     assert code == 0
     assert outcome["status"] == "success"
@@ -130,6 +143,25 @@ def test_max_attempts_override_enables_retry(fake_env: dict[str, Any], capsys) -
     assert len(outcome["attempts"]) == 2
     assert outcome["result"]["order_ids"] == ["10233"]
     assert outcome["rule_violations"] == []
+
+
+def test_needs_review_exits_3(fake_env: dict[str, Any], capsys) -> None:
+    # Schema-valid but policy-inconsistent (out_of_scope cannot be urgent): routed to review.
+    fake_env["script"] = [
+        valid_payload(
+            category="out_of_scope",
+            requested_action="none",
+            priority="urgent",
+            order_ids=[],
+            amounts_brl=[],
+            products=[],
+        )
+    ]
+    code, out, _ = run(["ganhe dinheiro facil", "--max-attempts", "1"], capsys)
+    outcome = json.loads(out)
+    assert code == 3
+    assert outcome["status"] == "needs_review"
+    assert outcome["review_reason"] is not None
 
 
 def test_missing_file_exits_2(fake_env: dict[str, Any], capsys, tmp_path: Path) -> None:
