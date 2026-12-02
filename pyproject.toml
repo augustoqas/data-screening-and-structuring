@@ -8,18 +8,22 @@ dependencies = [
     "openai>=2.0",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
+    "httpx>=0.27",
 ]
 
 [project.scripts]
 triage = "triage.cli:main"
 triage-eval = "triage.eval.cli:main"
 triage-report = "triage.eval.report_cli:main"
+triage-api = "triage.api.app:serve"
 
 [build-system]
 requires = ["hatchling"]
