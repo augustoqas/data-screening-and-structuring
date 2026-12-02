@@ -244,9 +244,18 @@ class Violation(BaseModel):
 
 
 class Status(StrEnum):
-    """Lifecycle state of one processed message."""
+    """Lifecycle state of one processed message, and where the result is routed.
+
+    * ``success``: parsed, grounded and policy-consistent. Safe to store automatically.
+    * ``needs_review``: parsed, but a grounding or business-rule violation survived the
+      retries. There is a usable draft, but a human must confirm it before it is trusted.
+    * ``failed``: no usable result at all (the output never parsed, or the provider failed).
+
+    Only ``success`` is auto-accepted; ``needs_review`` and ``failed`` are the human's queue.
+    """
 
     SUCCESS = "success"
+    NEEDS_REVIEW = "needs_review"
     FAILED = "failed"
 
 
@@ -295,11 +304,16 @@ class TriageOutcome(BaseModel):
     describe the attempt that was chosen as the result, while ``input_tokens``,
     ``output_tokens`` and ``latency_ms`` are summed across *all* attempts, so cost and
     latency always reflect what the message really took.
+
+    ``review_reason`` is set only when ``status`` is ``needs_review``: a short summary of
+    why the result was routed to a human (the violations are kept in full in
+    ``rule_violations``).
     """
 
     status: Status
     result: TriageResult | None = None
     error: str | None = None
+    review_reason: str | None = None
     raw_output: str | None = None
     rule_violations: list[Violation] = Field(default_factory=list)
     attempts: list[Attempt] = Field(default_factory=list)

@@ -109,8 +109,13 @@ def entity_score(pairs: Sequence[tuple[Sequence[object], Sequence[object]]]) -> 
 
 
 def is_fully_correct(result: CaseResult) -> bool:
-    """True if a successful result matches the expected labels on every scored field."""
-    if result.status != "success" or result.result is None:
+    """True if a produced result matches the expected labels on every scored field.
+
+    Measures model accuracy, so it grades any result the model produced, whether it was
+    auto-accepted (``success``) or routed to a human (``needs_review``); only a result
+    that never parsed cannot be graded.
+    """
+    if result.result is None:
         return False
     for field in CLASS_FIELDS:
         if result.result.get(field) != result.expected.get(field):
@@ -124,8 +129,13 @@ def is_fully_correct(result: CaseResult) -> bool:
 
 
 def classify_result(result: CaseResult) -> str:
-    """One of 'ok', 'invalid' (model responded but failed validation) or 'api_error'."""
-    if result.status == "success":
+    """One of 'ok', 'invalid' (model responded but failed validation) or 'api_error'.
+
+    'ok' means the model produced a structurally valid result, whether it was auto-accepted
+    (``success``) or flagged for review (``needs_review``): both parsed, so both count as
+    structurally valid.
+    """
+    if result.status in ("success", "needs_review"):
         return "ok"
     if result.status == "failed" and result.raw_output is not None:
         return "invalid"
@@ -160,6 +170,7 @@ class VariantMetrics(BaseModel):
     # Reliability
     structural_validity_rate: float  # of responses that validated, over responses received
     api_error_rate: float  # of results that got no usable response, over all results
+    review_rate: float  # of results routed to a human (needs_review), over all results
     # Accuracy (over responses that validated)
     field_accuracy: dict[str, float]
     entity_scores: dict[str, EntityScore]
@@ -205,6 +216,9 @@ def compute_variant_metrics(
     n_correct = sum(1 for r in results if is_fully_correct(r))
     exact_match_rate = n_correct / len(results) if results else 0.0
 
+    n_review = sum(1 for r in results if r.status == "needs_review")
+    review_rate = n_review / len(results) if results else 0.0
+
     latencies = [r.latency_ms for r in results]
     latency = LatencyStats(
         mean_ms=sum(latencies) / len(latencies) if latencies else 0.0,
@@ -227,6 +241,7 @@ def compute_variant_metrics(
         repetitions=max((r.repetition for r in results), default=0),
         structural_validity_rate=n_ok / n_responses if n_responses else 1.0,
         api_error_rate=n_api_error / len(results) if results else 0.0,
+        review_rate=review_rate,
         field_accuracy=field_acc,
         entity_scores=entity_scores,
         hallucinated_entity_rate=hallucinated_rate,
@@ -254,7 +269,7 @@ def consistency_rate(results: list[CaseResult]) -> float:
 
 def _signature(result: CaseResult) -> tuple:
     """A hashable summary of a result's structured output, for comparing repetitions."""
-    if result.status != "success" or result.result is None:
+    if result.result is None:
         return ("__" + result.status + "__",)
     out = result.result
     return (

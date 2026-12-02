@@ -38,6 +38,7 @@ METRIC_ROWS: list[MetricRow] = [
     ("exact match", lambda m: m.exact_match_rate, True, _PCT),
     ("structural validity", lambda m: m.structural_validity_rate, True, _PCT),
     ("api error rate", lambda m: m.api_error_rate, False, _PCT),
+    ("review rate", lambda m: m.review_rate, False, _PCT),
     ("acc: category", lambda m: m.field_accuracy["category"], True, _PCT),
     ("acc: requested_action", lambda m: m.field_accuracy["requested_action"], True, _PCT),
     ("acc: priority", lambda m: m.field_accuracy["priority"], True, _PCT),

@@ -112,11 +112,18 @@ def test_is_fully_correct() -> None:
 
 def test_classify_result() -> None:
     assert classify_result(result()) == "ok"
+    # needs_review parsed, so it is structurally valid (ok), just not auto-accepted.
+    assert classify_result(result(status="needs_review")) == "ok"
     assert (
         classify_result(result(status="failed", result=None, raw_output='{"bad":1}')) == "invalid"
     )
     assert classify_result(result(status="failed", result=None, raw_output=None)) == "api_error"
     assert classify_result(result(status="error", result=None, raw_output=None)) == "api_error"
+
+
+def test_needs_review_result_is_still_graded_for_correctness() -> None:
+    # A correct-but-flagged result still counts as a correct answer for model accuracy.
+    assert is_fully_correct(result(status="needs_review")) is True
 
 
 def test_consistency_rate() -> None:
@@ -184,6 +191,18 @@ def test_metrics_on_handmade_run() -> None:
     assert metrics.cost.total_usd == pytest.approx(0.0036)
     assert metrics.cost.per_request_usd == pytest.approx(0.0036 / 4)
     assert metrics.cost.per_correct_usd == pytest.approx(0.0036 / 1)
+
+
+def test_review_rate_and_structural_validity_count_needs_review() -> None:
+    results = [
+        result(case_id="001"),  # success, correct
+        result(case_id="002", status="needs_review"),  # flagged, still a valid result
+        result(case_id="003", status="failed", result=None, raw_output='{"bad":1}'),  # invalid
+    ]
+    metrics = compute_metrics(make_run(results), PRICES)[0]
+    assert metrics.review_rate == pytest.approx(1 / 3)
+    # two of three parsed (success + needs_review), over three responses received
+    assert metrics.structural_validity_rate == pytest.approx(2 / 3)
 
 
 def test_hallucinated_entity_rate() -> None:

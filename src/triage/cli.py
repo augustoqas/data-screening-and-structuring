@@ -7,7 +7,8 @@ Examples::
     echo "cadê meu pedido??" | triage
 
 Prints the full :class:`~triage.schemas.TriageOutcome` as JSON. Exit code is 0 on
-success, 1 when the pipeline returns ``failed``, 2 for usage/configuration errors.
+success, 3 when the result needs human review, 1 when the pipeline returns ``failed``,
+and 2 for usage/configuration errors.
 """
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ from triage.config import get_settings
 from triage.llm import LLMError, OpenAIClient
 from triage.pipeline import TriagePipeline
 from triage.schemas import Status
+
+# How each outcome maps to a process exit code, so callers can branch without parsing JSON.
+_EXIT_CODES = {Status.SUCCESS: 0, Status.FAILED: 1, Status.NEEDS_REVIEW: 3}
 
 
 def _read_message(args: argparse.Namespace) -> str:
@@ -81,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
         return _usage_error(str(exc))
 
     print(outcome.model_dump_json(indent=2))
-    return 0 if outcome.status is Status.SUCCESS else 1
+    return _EXIT_CODES[outcome.status]
 
 
 def _usage_error(message: str) -> int:

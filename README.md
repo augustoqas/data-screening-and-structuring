@@ -69,6 +69,7 @@ The LLM call is the easy part. The project is about everything around it:
 - **Schema-valid is not the same as correct.** Business rules check the output against the triage policy (an `out_of_scope` message cannot be `urgent`; a damaged item is `high`, not `urgent`) and flag violations for review. On the v1 baseline they catch 69% of the model's priority errors at 100% precision, for no API cost. ([measured impact](docs/evals/business-rules-v1.md))
 - **The model cannot invent an order number.** A grounding check verifies every extracted order id and amount against the original message, so a fabricated value is flagged, not acted on. It catches 100% of injected fabrications and never flags a real entity. ([measured impact](docs/evals/grounding-v1.md))
 - **A flagged answer gets one chance to fix itself.** When a check fails, the pipeline feeds the exact errors back to the model and asks again. Every attempt is recorded. On the golden set, retry fixed 54% of the answers it acted on and broke none, leaving cost per correct answer essentially flat. ([measured impact](docs/evals/retry-v1.md))
+- **Nothing invalid is auto-accepted.** Only a clean answer becomes `success`; anything still flagged after retries is routed to a `needs_review` queue for a human, never silently stored. With retry off, the queue catches only genuinely wrong answers and lifts auto-accepted accuracy from 76% to 85%. ([the trade-off, measured](docs/evals/review-v1.md))
 - **Failures are data.** A bad model answer becomes a `failed` outcome with the raw output, tokens and latency, never a crash in the middle of a batch. ([ADR 0004](docs/adr/0004-failures-as-outcomes.md))
 - **Provider-independent and testable.** The pipeline depends on a small `LLMClient` protocol; tests use a fake client to reproduce every failure offline. ([ADR 0002](docs/adr/0002-llm-client-protocol.md))
 - **Versioned prompts.** Prompts are immutable files (`v1.md`, `v2.md`...), so changes can be measured instead of guessed. ([ADR 0003](docs/adr/0003-versioned-prompt-files.md))
@@ -87,7 +88,8 @@ flowchart LR
     V --> G["Grounding check<br/>(no invented entities)"]
     G --> BR["Business-rule check<br/>(policy violations)"]
     BR -->|problems found,<br/>attempts left| P
-    BR --> O["TriageOutcome<br/>success / failed"]
+    BR -->|clean| O["success<br/>(auto-accepted)"]
+    BR -->|violations remain| R["needs_review<br/>(human queue)"]
 ```
 
 Components, request flow, error handling, security and testing strategy are described in [docs/architecture.md](docs/architecture.md).
@@ -124,7 +126,8 @@ The full outcome is printed as JSON.
 
 | Exit code | Meaning |
 |---|---|
-| `0` | Success |
+| `0` | Success: a clean result, auto-accepted |
+| `3` | The result needs human review (see `review_reason` and `rule_violations`) |
 | `1` | The pipeline returned a `failed` outcome (see `error` and `raw_output`) |
 | `2` | Usage or configuration error (missing key, invalid setting, missing file...) |
 
@@ -216,12 +219,15 @@ Each phase ends in a usable, documented state. Work is tracked in [issues and mi
 
 - [x] **Phase 1 - Core:** data schema, OpenAI client, versioned prompts, pipeline, CLI, CI, architecture docs
 - [x] **Phase 2 - Eval harness:** golden set, runner comparing configurations, metrics (accuracy, p95 latency, cost per correct answer), comparative report, documented v1 baseline
-- [ ] **Phase 3 - Resilience:** business-rule validation, grounding check, retry with error feedback, human review queue, each change measured against the baseline
+- [x] **Phase 3 - Resilience:** business-rule validation, grounding check, retry with error feedback, human review queue, each change measured against the baseline
 - [ ] **Phase 4 - Product:** FastAPI service, SQLite persistence, review UI, Docker
+
+Phase 3 is complete: the pipeline detects a bad answer, tries once to fix it, and routes whatever it still cannot trust to a human. Phase 4 puts a service and a review UI around it.
 
 ### Known limitations
 
-- **Priority can follow the customer's tone instead of the rules.** In manual tests, *"chegou quebrado... URGENTE"* was rated `urgent` although the rules say a damaged item is `high`. The JSON is valid, so no unit test can catch it. The eval harness measures it, the [business rules](docs/evals/business-rules-v1.md) flag it (69% of priority errors caught at 100% precision), and [retry](docs/evals/retry-v1.md) feeds the error back and fixes most of them automatically. Whatever still fails is the target of the human-review queue, the last phase-3 step.
+- **Priority can follow the customer's tone instead of the rules.** In manual tests, *"chegou quebrado... URGENTE"* was rated `urgent` although the rules say a damaged item is `high`. The JSON is valid, so no unit test can catch it. The eval harness measures it, the [business rules](docs/evals/business-rules-v1.md) flag it (69% of priority errors caught at 100% precision), and [retry](docs/evals/retry-v1.md) feeds the error back and fixes most of them automatically. Whatever still fails is routed to the [human-review queue](docs/evals/review-v1.md).
+- **A rule can be satisfied the wrong way.** The checks catch what they encode, not every error. A consistency rule (for example, `out_of_scope` must request nothing) can be resolved by the model correcting either side, and retry sometimes picks the wrong one, turning a caught error into a silently accepted one. This ceiling of rule-based reliability is [measured and documented](docs/evals/review-v1.md); closing it is a job for a future prompt or taxonomy revision.
 
 ## Tech stack
 
