@@ -155,9 +155,10 @@ The same pipeline is exposed over HTTP with FastAPI ([`src/triage/api/`](../src/
 |---|---|
 | [`app.py`](../src/triage/api/app.py) | Routes and HTTP wiring: request models, status codes, translating service errors into `404` / `409` / `422`, dependency injection |
 | [`service.py`](../src/triage/api/service.py) | Application logic: triage a message, store it, and run the review workflow. Raises plain exceptions, not HTTP ones, so it stays framework-independent |
-| [`store.py`](../src/triage/api/store.py) | The `MessageStore` protocol and an in-memory implementation; the record type |
+| [`store.py`](../src/triage/api/store.py) | The `MessageStore` protocol, the record type, and an in-memory implementation |
+| [`sqlite_store.py`](../src/triage/api/sqlite_store.py) | A persistent `MessageStore` backed by SQLite (the default in the running server) |
 
-Storage is a protocol with one in-memory implementation today; the SQLite backend (issue #17) will satisfy the same protocol, so neither the routes nor the service change. This is the `LLMClient` pattern again: depend on a small interface, not a concrete backend.
+Storage is a protocol with two implementations: an in-memory store (tests, demos) and a SQLite store (the running server). Moving from one to the other changed no route or service code; this is the `LLMClient` pattern again, depend on a small interface, not a concrete backend. The SQLite schema keeps one row per message, one row per model **attempt** (with its tokens and error as real columns, so cost and failures are a SQL query), and an append-only log of review decisions. A client may send an `Idempotency-Key`; a repeat with the same key returns the stored record instead of calling the model again.
 
 The service turns each pipeline outcome into a stored record and sets its review state: a clean `success` is `auto_approved`, while `needs_review` and `failed` go to a `pending` queue. The review endpoints (`GET /review/pending`, `POST /review/{id}/approve`, `POST /review/{id}/correct`) are where the phase-3 routing becomes an actual human workflow, and a correction is validated as a `TriageResult`, by the same model that validated the model's own answer.
 

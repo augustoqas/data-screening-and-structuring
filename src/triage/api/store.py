@@ -19,7 +19,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from triage.schemas import Status, TriageResult, Violation
+from triage.schemas import Attempt, Status, TriageResult, Violation
 
 
 class ReviewState(StrEnum):
@@ -43,6 +43,9 @@ class MessageRecord(BaseModel):
     id: str
     created_at: datetime
     message: str
+    # Set when the client supplied an Idempotency-Key, so a re-submission returns this
+    # same record instead of triaging again.
+    idempotency_key: str | None = None
 
     # The pipeline outcome.
     status: Status
@@ -50,6 +53,9 @@ class MessageRecord(BaseModel):
     review_reason: str | None = None
     rule_violations: list[Violation] = Field(default_factory=list)
     error: str | None = None
+    # Every model call made for this message (more than one means a retry happened), kept
+    # for auditing: each attempt's cost and errors are stored, not just the final total.
+    attempts: list[Attempt] = Field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: float = 0.0
@@ -74,6 +80,10 @@ class MessageStore(Protocol):
 
     def get(self, message_id: str) -> MessageRecord | None:
         """Return the record with this id, or ``None`` if there is none."""
+        ...
+
+    def get_by_idempotency_key(self, key: str) -> MessageRecord | None:
+        """Return the record stored under this idempotency key, or ``None``."""
         ...
 
     def list_pending(self) -> list[MessageRecord]:
@@ -103,6 +113,10 @@ class InMemoryStore:
     def get(self, message_id: str) -> MessageRecord | None:
         with self._lock:
             return self._records.get(message_id)
+
+    def get_by_idempotency_key(self, key: str) -> MessageRecord | None:
+        with self._lock:
+            return next((r for r in self._records.values() if r.idempotency_key == key), None)
 
     def list_pending(self) -> list[MessageRecord]:
         with self._lock:

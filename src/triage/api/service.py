@@ -41,22 +41,33 @@ class TriageService:
         self.pipeline = pipeline
         self.store = store
 
-    def triage(self, message: str) -> MessageRecord:
+    def triage(self, message: str, idempotency_key: str | None = None) -> MessageRecord:
         """Triage one message, store the record, and return it.
+
+        If ``idempotency_key`` is given and a record was already stored under it, that record
+        is returned unchanged and the model is not called again, so a retried or duplicated
+        request costs nothing extra.
 
         Raises:
             ValueError: if the pipeline rejects the message (blank or too long).
         """
+        if idempotency_key is not None:
+            existing = self.store.get_by_idempotency_key(idempotency_key)
+            if existing is not None:
+                return existing
+
         outcome = self.pipeline.run(message)
         record = MessageRecord(
             id=uuid4().hex,
             created_at=_now(),
             message=message,
+            idempotency_key=idempotency_key,
             status=outcome.status,
             result=outcome.result,
             review_reason=outcome.review_reason,
             rule_violations=outcome.rule_violations,
             error=outcome.error,
+            attempts=outcome.attempts,
             input_tokens=outcome.input_tokens,
             output_tokens=outcome.output_tokens,
             latency_ms=outcome.latency_ms,

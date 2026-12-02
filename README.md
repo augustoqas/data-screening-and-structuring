@@ -167,11 +167,18 @@ Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for interactive, s
 | `POST` | `/review/{id}/approve` | Accept a flagged draft as correct |
 | `POST` | `/review/{id}/correct` | Replace a flagged draft with a corrected result |
 
-A clean result is stored as `auto_approved`; a `needs_review` or `failed` one goes to the pending queue, so the review endpoints are where the phase-3 routing becomes actionable. Records are kept in memory for now; a database backs them in the next step (the storage lives behind a small interface, so the routes do not change). The server starts without an API key, so `/health` and `/docs` always work; triaging a message returns `503` until `OPENAI_API_KEY` is set.
+A clean result is stored as `auto_approved`; a `needs_review` or `failed` one goes to the pending queue, so the review endpoints are where the phase-3 routing becomes actionable. Records persist to SQLite (`TRIAGE_DATABASE_PATH`, default `triage.db`), so they survive a restart; every model attempt, with its cost and error, is stored in its own row for auditing. The storage lives behind a small interface, so moving from the earlier in-memory store to SQLite changed no route or service code. The server starts without an API key, so `/health` and `/docs` always work; triaging a message returns `503` until `OPENAI_API_KEY` is set.
 
 ```bash
 curl -s localhost:8000/messages -H 'content-type: application/json' \
   -d '{"message": "comprei um fone, pedido #48213, chegou quebrado"}'
+```
+
+Send an `Idempotency-Key` header to make a submission safe to retry: a repeat with the same key returns the stored record instead of triaging (and paying) again.
+
+```bash
+curl -s localhost:8000/messages -H 'content-type: application/json' \
+  -H 'Idempotency-Key: order-7781' -d '{"message": "cadê meu pedido?"}'
 ```
 
 ## Configuration
@@ -184,6 +191,7 @@ Set in `.env` or as environment variables. Invalid values are rejected at startu
 | `TRIAGE_MODEL` | `gpt-5.4-mini` | Model used for triage |
 | `TRIAGE_PROMPT_VERSION` | `v1` | Prompt file under `src/triage/prompts/` |
 | `TRIAGE_MAX_ATTEMPTS` | `2` | Model calls per message; `1` disables retry on a flagged answer |
+| `TRIAGE_DATABASE_PATH` | `triage.db` | SQLite file for the API's stored records; `:memory:` for an ephemeral run |
 | `TRIAGE_REQUEST_TIMEOUT_S` | `30` | Timeout per API request, in seconds |
 | `TRIAGE_TEMPERATURE` | unset | Only for models that accept it; reasoning models reject it |
 | `TRIAGE_REASONING_EFFORT` | unset | `minimal`, `low`, `medium` or `high` (reasoning models only) |
@@ -215,7 +223,7 @@ Unit tests check the code. Whether the *model* classifies messages correctly is 
 │   ├── config.py          # Settings from environment / .env
 │   ├── cli.py             # `triage` command
 │   ├── eval/              # Eval harness: dataset, runner, metrics, report
-│   └── api/               # FastAPI service: app, routes, service, storage protocol
+│   └── api/               # FastAPI service: app, routes, service, SQLite + in-memory stores
 ├── evals/
 │   ├── golden_set.jsonl   # 34 labelled test cases
 │   ├── configs/           # Comparison configs (which variants to run)

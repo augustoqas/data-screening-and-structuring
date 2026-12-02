@@ -24,3 +24,8 @@ Thumbs.db
 # Local run artifacts (eval reports, databases)
 runs/
 *.sqlite3
+
+# SQLite databases
+*.db
+*.db-wal
+*.db-shm

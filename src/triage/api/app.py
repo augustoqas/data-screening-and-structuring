@@ -22,11 +22,12 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 
 from triage.api.schemas import BatchTriageRequest, TriageRequest
 from triage.api.service import NotPending, RecordNotFound, TriageService
-from triage.api.store import InMemoryStore, MessageRecord
+from triage.api.sqlite_store import SQLiteStore
+from triage.api.store import MessageRecord
 from triage.config import get_settings
 from triage.llm import OpenAIClient
 from triage.pipeline import TriagePipeline
@@ -61,9 +62,10 @@ def create_app(service: TriageService | None = None) -> FastAPI:
 
 @lru_cache
 def _default_service() -> TriageService:
-    """Build the production service: a real OpenAI-backed pipeline and an in-memory store.
+    """Build the production service: a real OpenAI-backed pipeline and a SQLite store.
 
-    Cached so the store (and the loaded prompt and schema) are shared across requests.
+    Cached so the store connection (and the loaded prompt and schema) are shared across
+    requests.
     """
     settings = get_settings()
     if settings.openai_api_key is None:
@@ -78,7 +80,7 @@ def _default_service() -> TriageService:
     pipeline = TriagePipeline(
         client, prompt_version=settings.prompt_version, max_attempts=settings.max_attempts
     )
-    return TriageService(pipeline, InMemoryStore())
+    return TriageService(pipeline, SQLiteStore(settings.database_path))
 
 
 def get_service(request: Request) -> TriageService:
@@ -114,8 +116,12 @@ def _register_routes(app: FastAPI) -> None:
         status_code=status.HTTP_201_CREATED,
         summary="Triage one message",
     )
-    def triage_message(body: TriageRequest, service: ServiceDep) -> MessageRecord:
-        return _triage(service, body.message)
+    def triage_message(
+        body: TriageRequest,
+        service: ServiceDep,
+        idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    ) -> MessageRecord:
+        return _triage(service, body.message, idempotency_key)
 
     @app.post(
         "/messages/batch",
@@ -169,9 +175,11 @@ def _register_routes(app: FastAPI) -> None:
             raise _not_pending(message_id) from None
 
 
-def _triage(service: TriageService, message: str) -> MessageRecord:
+def _triage(
+    service: TriageService, message: str, idempotency_key: str | None = None
+) -> MessageRecord:
     try:
-        return service.triage(message)
+        return service.triage(message, idempotency_key)
     except ValueError as exc:  # the pipeline rejected the message
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
