@@ -64,17 +64,21 @@ These numbers are measured on the current 100-case set; the earlier, easier 34-c
 
 ### Choosing the model with data
 
-The harness is what makes model choice a measurement, not a guess. Running the 100-case set against a larger model (`gpt-5.2`) showed it does not earn its cost ([full analysis](docs/evals/model-comparison-5-2.md)):
+The harness is what makes model choice a measurement, not a guess. The 100-case set has been run against two larger models, and neither replaced the default ([gpt-5.2 analysis](docs/evals/model-comparison-5-2.md), [gpt-6.1-sol analysis](docs/evals/model-comparison-6-1-sol.md)):
 
-| Metric | `gpt-5.4-mini` | `gpt-5.2` |
-|---|---|---|
-| Exact match | **61%** | 58% |
-| Accuracy: category / action / priority | 94% / 93% / 79% | 94% / 88% / **83%** |
-| Consistency across repetitions | 76% | **87%** |
-| Cost per request | $0.00115 | $0.00301 (+163%) |
-| Cost per correct answer | $0.00187 | $0.00519 |
+| Metric | `gpt-5.4-mini` | `gpt-5.2` | `gpt-6.1-sol` |
+|---|---|---|---|
+| Exact match | **61%** | 58% | 30% |
+| Accuracy: category | 94% | 94% | **98%** |
+| Accuracy: action / priority / sentiment | **93% / 79% / 88%** | 88% / **83%** / 90% | 62% / 78% / 70% |
+| Consistency across repetitions | 76% | **87%** | 81% |
+| Cost per request | **$0.00115** | $0.00301 (+163%) | $0.00283 (+146%) |
 
-`gpt-5.2` is equal on category and entity grounding, better on priority and consistency, but marginally lower on exact match at 2.6x the cost and higher latency, and most of its gap is in the subjective fields (`requested_action`, `sentiment`). `gpt-5.4-mini` stays the default. (The original [mini vs nano baseline](docs/evals/baseline-v1.md) is kept as a 34-case historical record.)
+The two comparisons are separate runs: the `mini` column is from the gpt-5.2 run (2026-12-02). In the gpt-6.1-sol run (2026-12-14) mini measured 63% exact match and 82% priority on the same set, which is the run-to-run spread to keep in mind when reading any single percentage point here.
+
+`gpt-5.2` is equal on category and entity grounding, better on priority and consistency, but marginally lower on exact match at 2.6x the cost and higher latency, and most of its gap is in the subjective fields (`requested_action`, `sentiment`). `gpt-5.4-mini` stays the default.
+
+`gpt-6.1-sol` looks far worse on exact match, and that number is misleading: 65% of its `requested_action` errors are a single systematic reading (it answers `none` when the customer describes a problem without asking for anything, which is what the taxonomy literally says) and 79% of its `sentiment` errors are one boundary call (`frustrated` read as `neutral`). On `category`, the field with the sharpest definitions, it beats mini 98% to 94%. The run found a labelling bug, not a weaker model: prompt `v1` and the labels encode mini's reading of two underspecified fields. mini stays the default because it is 2.5x cheaper and fits the current spec, but that comparison is inconclusive until the spec is tightened and re-run. (The original [mini vs nano baseline](docs/evals/baseline-v1.md) is kept as a 34-case historical record.)
 
 ## Design highlights
 
